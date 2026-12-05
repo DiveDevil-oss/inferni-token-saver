@@ -271,7 +271,7 @@ handoff_after_tokens = 30000  # ...or this many tokens of results
   say *"continue from my handoff"*.
 - **Give Claude the file's path instead of attaching it.** An attached or pasted file goes into the chat in
   full before any tool can help; a path lets Claude search or summarise it.
-- **Ask questions, not "read this".** *"Why did my bot crash? The log is C:ots\mybotot.log"* lets
+- **Ask questions, not "read this".** *"Why did my bot crash? The log is C:\bots\mybot\bot.log"* lets
   Claude use `check_log` instead of reading the whole log.
 - **Switch off connectors you don't need** in a chat (+ → Plugins → Connectors). Every connector that's on
   adds its tool descriptions to every message.
@@ -313,6 +313,9 @@ To measure answer quality with your real local model, write questions with known
 ```
 
 It prints how many answers were right, how many tokens Claude would read, and the time taken.
+
+## License
+
 Licensed under [MIT](LICENSE).
 
 Also by Inferni: [Inferni MCP](https://github.com/DiveDevil-oss/inferni-mcp-server), which lets your AI see and
