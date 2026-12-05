@@ -1,0 +1,97 @@
+import os
+
+import httpx
+import pytest
+
+from inferni_token_saver.config import ConfigError, load_config
+from inferni_token_saver.notes import Handoffs, NoteError, Savings
+from inferni_token_saver.web import WebError, fetch_text, html_to_text
+
+
+# ---------------------------------------------------------------- web
+def test_html_becomes_readable_text():
+    title, text = html_to_text("<html><head><title>Docs</title><style>p{}</style></head><body><nav>menu</nav>"
+                               "<h1>Install</h1><p>Run <b>pip</b> install.</p><script>evil()</script></body></html>")
+    assert title == "Docs"
+    assert text == "Install\n\nRun pip install."
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8080/", "http://localhost/", "http://192.168.1.1/admin"])
+def test_own_network_addresses_are_refused(url):
+    with pytest.raises(WebError, match="your own network"):
+        fetch_text(url)
+
+
+def test_only_web_addresses_are_fetched():
+    with pytest.raises(WebError, match="Only http"):
+        fetch_text("file:///C:/Windows/win.ini")
+
+
+def test_fetch_follows_redirects_and_converts(monkeypatch):
+    monkeypatch.setattr("inferni_token_saver.web._check_host", lambda url, allow: None)
+
+    def handler(request):
+        if request.url.path == "/old":
+            return httpx.Response(301, headers={"location": "/new"})
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="<p>Hello <i>there</i></p>")
+    page = fetch_text("https://example.test/old", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert page["url"] == "https://example.test/new" and page["text"] == "Hello there"
+
+
+def test_binary_downloads_are_refused(monkeypatch):
+    monkeypatch.setattr("inferni_token_saver.web._check_host", lambda url, allow: None)
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, headers={"content-type": "application/zip"}, content=b"PK")))
+    with pytest.raises(WebError, match="isn't a web page"):
+        fetch_text("https://example.test/a.zip", client=client)
+
+
+# ---------------------------------------------------------------- handoffs and savings
+def test_handoffs_save_list_and_load(tmp_path):
+    h = Handoffs(tmp_path / "h")
+    with pytest.raises(NoteError, match="No handoffs"):
+        h.load()
+    h.save("Discord bot rewrite", "Moved to slash commands.", "Add tests", ["bot.py"])
+    saved = h.save("Website fixes", "Fixed the footer.")
+    assert h.list()[0]["title"] == "Website fixes"
+    assert h.load("latest")["name"] == saved["saved"]
+    text = h.load("discord bot")["handoff"]
+    assert "Moved to slash commands." in text and "## Next steps" in text and "- bot.py" in text
+    with pytest.raises(NoteError, match="No handoff matches"):
+        h.load("nope")
+
+
+def test_savings_add_up(tmp_path):
+    s = Savings(tmp_path / "s.json")
+    s.record("summarize_file", 10000, 200)
+    s.record("search_files", 3000, 100)
+    r = s.report()
+    assert r["tokens_saved_estimate"] == 12700 and r["percent_saved"] == 98
+    assert r["by_tool"]["summarize_file"] == {"uses": 1, "saved_estimate": 9800}
+
+
+# ---------------------------------------------------------------- config
+def test_config_defaults_and_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("INFERNI_TS_CONFIG", raising=False)
+    monkeypatch.delenv("INFERNI_TS_ROOTS", raising=False)
+    cfg_file = tmp_path / "c.toml"
+    cfg_file.write_text('roots = ["proj", "D:/logs"]\nmodel = "qwen3:14b"\ncontext_tokens = 16384\n')
+    cfg = load_config(cfg_file)
+    assert cfg.roots[0] == (tmp_path / "proj").resolve() and cfg.model == "qwen3:14b"
+    assert cfg.context_tokens == 16384
+
+
+def test_env_and_cli_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("INFERNI_TS_ROOTS", os.pathsep.join([str(tmp_path / "a"), str(tmp_path / "b")]))
+    monkeypatch.setenv("INFERNI_TS_MODEL", "x")
+    cfg = load_config(tmp_path / "none.toml" if False else None, model="y")
+    assert [r.name for r in cfg.roots] == ["a", "b"] and cfg.model == "y"
+
+
+@pytest.mark.parametrize("body,msg", [("colour = 1", "unknown setting"), ("context_tokens = 5", "between"),
+                                      ("roots = 3", "list of folders"), ("allow_private_urls = 1", "true or false")])
+def test_bad_config_is_explained(tmp_path, body, msg):
+    f = tmp_path / "c.toml"
+    f.write_text(body)
+    with pytest.raises(ConfigError, match=msg):
+        load_config(f)

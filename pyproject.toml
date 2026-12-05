@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "inferni-token-saver"
+dynamic = ["version"]
+description = "MCP server that cuts Claude token usage: search and read only the parts of files you need, summarise big files and web pages with a free local model (Ollama or LM Studio), and hand off to fresh chats."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Inferni" }]
+keywords = ["mcp", "mcp-server", "model-context-protocol", "claude", "claude-desktop", "token-usage", "ollama",
+            "lm-studio", "local-llm", "summarization", "context-window"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["mcp>=2.3,<3", "httpx>=0.27"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.urls]
+Homepage = "https://github.com/DiveDevil-oss/inferni-token-saver"
+Issues = "https://github.com/DiveDevil-oss/inferni-token-saver/issues"
+Discord = "https://discord.gg/WW8snzSW68"
+Website = "https://infernicantavit.com"
+
+[project.scripts]
+inferni-token-saver = "inferni_token_saver.__main__:main"
+
+[tool.hatch.version]
+path = "src/inferni_token_saver/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/inferni_token_saver"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E741"]

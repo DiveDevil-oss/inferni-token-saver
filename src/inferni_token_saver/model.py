@@ -1,0 +1,136 @@
+"""A free local model (Ollama or LM Studio) that does the heavy reading, so Claude only sees the short result."""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+
+import httpx
+
+from .config import Config
+
+TIMEOUT_S = 600.0          # a long file on a slow PC can take minutes
+PROBE_TIMEOUT_S = 2.0
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_SKIP = ("embed", "embedding", "rerank", "whisper", "clip")
+
+
+class ModelError(RuntimeError):
+    pass
+
+
+@dataclass
+class Backend:
+    kind: str     # "ollama" or "openai" (LM Studio and other OpenAI-compatible servers)
+    url: str
+    model: str
+    models: list[str]
+
+    @property
+    def label(self) -> str:
+        return f"{'Ollama' if self.kind == 'ollama' else 'LM Studio'} ({self.model})"
+
+
+def _usable(names: list[str]) -> list[str]:
+    return [n for n in names if not any(s in n.lower() for s in _SKIP)]
+
+
+class LocalModel:
+    def __init__(self, cfg: Config, client: httpx.Client | None = None) -> None:
+        self.cfg = cfg
+        self.client = client or httpx.Client(timeout=TIMEOUT_S, trust_env=False)
+        self._backend: Backend | None = None
+        self._checked = 0.0
+
+    # ------------------------------------------------------------ finding a model
+    def _probe_ollama(self) -> list[str] | None:
+        try:
+            r = self.client.get(f"{self.cfg.ollama_url}/api/tags", timeout=PROBE_TIMEOUT_S)
+            r.raise_for_status()
+            return [m["name"] for m in r.json().get("models", []) if isinstance(m, dict) and m.get("name")]
+        except (httpx.HTTPError, ValueError, KeyError):
+            return None
+
+    def _probe_openai(self) -> list[str] | None:
+        try:
+            r = self.client.get(f"{self.cfg.lmstudio_url}/v1/models", timeout=PROBE_TIMEOUT_S)
+            r.raise_for_status()
+            return [m["id"] for m in r.json().get("data", []) if isinstance(m, dict) and m.get("id")]
+        except (httpx.HTTPError, ValueError, KeyError):
+            return None
+
+    def backend(self, refresh: bool = False) -> Backend:
+        """The model to use. Checked again at most every 30 s, so starting Ollama later just works."""
+        if self._backend and not refresh and time.time() - self._checked < 30:
+            return self._backend
+        wanted = self.cfg.model
+        found: list[tuple[str, str, list[str]]] = []
+        names = self._probe_ollama()
+        if names is not None:
+            found.append(("ollama", self.cfg.ollama_url, names))
+        names = self._probe_openai()
+        if names is not None:
+            found.append(("openai", self.cfg.lmstudio_url, names))
+        if not found:
+            raise ModelError("No local model app is running. Start Ollama (or LM Studio's server) and try again. "
+                             "Searching and reading files still work without it.")
+        for kind, url, names in found:
+            usable = _usable(names)
+            if wanted != "auto":
+                match = next((n for n in names if n == wanted or n.split(":")[0] == wanted), None)
+                if match:
+                    self._backend = Backend(kind, url, match, usable)
+                    break
+            elif usable:
+                self._backend = Backend(kind, url, usable[0], usable)
+                break
+        else:
+            have = ", ".join(n for _k, _u, ns in found for n in ns) or "none"
+            if wanted != "auto":
+                raise ModelError(f"Model {wanted!r} isn't available. Models found: {have}. "
+                                 f"With Ollama: ollama pull {wanted}")
+            raise ModelError("The local model app is running but has no chat model. With Ollama: "
+                             "ollama pull gemma4:12b (or load a model in LM Studio).")
+        self._checked = time.time()
+        return self._backend
+
+    # ------------------------------------------------------------ asking it
+    def chat(self, system: str, user: str, max_tokens: int = 1024) -> tuple[str, dict[str, int]]:
+        """Returns (answer, usage). usage has prompt/answer token counts when the backend reports them."""
+        b = self.backend()
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        try:
+            if b.kind == "ollama":
+                body = {"model": b.model, "messages": msgs, "stream": False, "think": False,
+                        "options": {"num_ctx": self.cfg.context_tokens, "temperature": 0.2,
+                                    "num_predict": max_tokens}}
+                r = self.client.post(f"{b.url}/api/chat", json=body)
+                if r.status_code == 400 and "think" in r.text.lower():   # model without a thinking switch
+                    body.pop("think")
+                    r = self.client.post(f"{b.url}/api/chat", json=body)
+                r.raise_for_status()
+                data = r.json()
+                text = data.get("message", {}).get("content", "")
+                usage = {"prompt": int(data.get("prompt_eval_count") or 0), "answer": int(data.get("eval_count") or 0)}
+            else:
+                r = self.client.post(f"{b.url}/v1/chat/completions",
+                                     json={"model": b.model, "messages": msgs, "temperature": 0.2,
+                                           "max_tokens": max_tokens, "stream": False})
+                r.raise_for_status()
+                data = r.json()
+                text = data["choices"][0]["message"]["content"] or ""
+                u = data.get("usage") or {}
+                usage = {"prompt": int(u.get("prompt_tokens") or 0), "answer": int(u.get("completion_tokens") or 0)}
+        except httpx.TimeoutException as e:
+            raise ModelError(f"{b.label} took too long to answer") from e
+        except httpx.HTTPStatusError as e:
+            raise ModelError(f"{b.label} returned an error: {e.response.text[:300]}") from e
+        except httpx.HTTPError as e:
+            self._backend = None
+            raise ModelError(f"Lost contact with {b.label}: {e}") from e
+        except (ValueError, KeyError, IndexError) as e:
+            raise ModelError(f"{b.label} sent a reply that couldn't be read") from e
+        text = _THINK.sub("", text).strip()
+        if not text:
+            raise ModelError(f"{b.label} returned an empty answer")
+        return text, usage

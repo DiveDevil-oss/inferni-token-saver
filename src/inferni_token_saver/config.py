@@ -1,0 +1,116 @@
+"""Settings, read once at start-up from a small TOML file. Everything is optional.
+
+Example ``config.toml``::
+
+    # Folders the AI may search and read. Default: your home folder.
+    roots = ["C:/Users/me/projects", "D:/logs"]
+
+    # Local model for summaries. "auto" picks Ollama, then LM Studio, and the first model found.
+    model = "auto"
+    ollama_url = "http://127.0.0.1:11434"
+    lmstudio_url = "http://127.0.0.1:1234"
+
+    # How much text the local model reads at once (tokens). Bigger needs more graphics memory.
+    context_tokens = 32768
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ENV_CONFIG = "INFERNI_TS_CONFIG"
+ENV_ROOTS = "INFERNI_TS_ROOTS"
+ENV_MODEL = "INFERNI_TS_MODEL"
+ENV_DATA_DIR = "INFERNI_TS_DATA_DIR"
+KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir"}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass
+class Config:
+    roots: list[Path] = field(default_factory=lambda: [Path.home()])
+    model: str = "auto"
+    ollama_url: str = "http://127.0.0.1:11434"
+    lmstudio_url: str = "http://127.0.0.1:1234"
+    context_tokens: int = 32768
+    allow_private_urls: bool = False
+    data_dir: Path = field(default_factory=lambda: default_data_dir())
+    source: Path | None = None
+
+
+def default_config_path() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "inferni-token-saver" / "config.toml"
+
+
+def default_data_dir() -> Path:
+    r"""Handoff notes and savings stats. In %USERPROFILE%\.inferni-token-saver rather than AppData, because
+    Store-installed AI apps (Claude Desktop among them) redirect their children's AppData writes into a
+    private copy that other AI apps can't see."""
+    if os.environ.get(ENV_DATA_DIR):
+        return Path(os.environ[ENV_DATA_DIR]).expanduser()
+    return Path.home() / ".inferni-token-saver"
+
+
+def _path(value: object, base: Path) -> Path:
+    p = Path(os.path.expandvars(str(value))).expanduser()
+    return p if p.is_absolute() else (base / p).resolve()
+
+
+def load_config(path: Path | None = None, *, roots: list[str] | None = None, model: str | None = None) -> Config:
+    explicit = path is not None or bool(os.environ.get(ENV_CONFIG))
+    path = Path(path or os.environ.get(ENV_CONFIG) or default_config_path()).expanduser()
+    data: dict = {}
+    if path.is_file():
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            raise ConfigError(f"Can't read {path}: {e}") from e
+    elif explicit:
+        raise ConfigError(f"Config file not found: {path}")
+    unknown = set(data) - KNOWN
+    if unknown:
+        raise ConfigError(f"{path}: unknown setting(s): {', '.join(sorted(unknown))}")
+
+    cfg = Config(source=path if path.is_file() else None)
+    base = path.parent
+    raw_roots = roots or (os.environ[ENV_ROOTS].split(os.pathsep) if os.environ.get(ENV_ROOTS) else None) \
+        or data.get("roots")
+    if raw_roots is not None:
+        if isinstance(raw_roots, str):
+            raw_roots = [raw_roots]
+        if not isinstance(raw_roots, list) or not all(isinstance(r, str) and r for r in raw_roots):
+            raise ConfigError('roots must be a list of folders, for example roots = ["C:/Users/me/projects"]')
+        cfg.roots = [_path(r, base) for r in raw_roots]
+    for key in ("model", "ollama_url", "lmstudio_url"):
+        if key in data:
+            if not isinstance(data[key], str) or not data[key].strip():
+                raise ConfigError(f"{key} must be text")
+            setattr(cfg, key, data[key].strip().rstrip("/"))
+    cfg.model = (model or os.environ.get(ENV_MODEL) or cfg.model).strip()
+    if "context_tokens" in data:
+        ct = data["context_tokens"]
+        if not isinstance(ct, int) or not 2048 <= ct <= 1_048_576:
+            raise ConfigError("context_tokens must be a whole number between 2048 and 1048576")
+        cfg.context_tokens = ct
+    if "allow_private_urls" in data:
+        if not isinstance(data["allow_private_urls"], bool):
+            raise ConfigError("allow_private_urls must be true or false")
+        cfg.allow_private_urls = data["allow_private_urls"]
+    if "data_dir" in data:
+        cfg.data_dir = _path(data["data_dir"], base)
+    return cfg
+
+
+def log(message: str) -> None:
+    """Diagnostics go to stderr: stdout belongs to the MCP protocol."""
+    print(f"inferni-token-saver: {message}", file=sys.stderr, flush=True)
