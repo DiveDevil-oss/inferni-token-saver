@@ -103,7 +103,7 @@ class LocalModel:
         try:
             if b.kind == "ollama":
                 body = {"model": b.model, "messages": msgs, "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
-                        "options": {"num_ctx": self.cfg.context_tokens, "temperature": 0.2,
+                        "options": {"num_ctx": self.cfg.context_tokens, "temperature": 0,
                                     "num_predict": max_tokens}}
                 r = self.client.post(f"{b.url}/api/chat", json=body)
                 if r.status_code == 400 and "think" in r.text.lower():   # model without a thinking switch
@@ -115,7 +115,7 @@ class LocalModel:
                 usage = {"prompt": int(data.get("prompt_eval_count") or 0), "answer": int(data.get("eval_count") or 0)}
             else:
                 r = self.client.post(f"{b.url}/v1/chat/completions",
-                                     json={"model": b.model, "messages": msgs, "temperature": 0.2,
+                                     json={"model": b.model, "messages": msgs, "temperature": 0,
                                            "max_tokens": max_tokens, "stream": False})
                 r.raise_for_status()
                 data = r.json()

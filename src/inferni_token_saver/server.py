@@ -13,10 +13,11 @@ from pydantic import Field
 from . import __version__
 from .config import Config
 from .files import FileError, Files, estimate_tokens
+from .grounded import Source
 from .model import LocalModel, ModelError
 from .notes import Handoffs, NoteError, Savings
-from .scenarios import git_material, log_digest, project_material, scan_log
-from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, summarize
+from .scenarios import _tail, git_material, log_digest, project_material, scan_log
+from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, finish, summarize
 from .web import WebError, fetch_text
 
 INSTRUCTIONS = """\
@@ -32,6 +33,8 @@ Inferni Token Saver keeps large files and web pages out of this conversation, wh
 """
 
 PathArg = Annotated[str, Field(description="Full path to a file or folder")]
+CarefulArg = Annotated[bool | None, Field(description="More checking and more of the real lines, for debugging "
+                                                    "or exact details. Empty = decide from the question")]
 
 
 def _out_tokens(obj: object) -> int:
@@ -46,6 +49,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     mcp = MCPServer(name="inferni-token-saver", title="Inferni Token Saver", version=__version__,
                     website_url="https://github.com/DiveDevil-oss/inferni-token-saver", instructions=INSTRUCTIONS)
     ro = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+    limits = Limits(return_whole_below=cfg.return_whole_below, max_share=cfg.max_share,
+                    max_result_tokens=cfg.max_result_tokens, check=cfg.check_answers)
 
     def guard(fn, *args, **kwargs):
         try:
@@ -110,6 +115,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         path: PathArg,
         question: Annotated[str | None, Field(description="What you want to know. Leave empty for a summary")] = None,
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
+        careful: CarefulArg = None,
     ) -> dict[str, object]:
         """A free local model on the user's PC reads the whole file and returns a short summary or answer.
         Use it for big files (logs, code, documents) instead of reading them in full. Can take a minute."""
@@ -117,7 +123,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         if not files.is_text(p):
             raise ToolError(f"{p.name} is a binary file")
         text = guard(files.read_text, p)
-        out = guard(summarize, model, text, question=question, max_words=max_words, label="file")
+        out = guard(summarize, model, text, question=question, max_words=max_words, label="file",
+                    careful=careful, limits=limits)
         out = {"path": str(p), **out}
         out["savings"] = savings.record("summarize_file", out["tokens"]["source_estimate"],
                                         out["tokens"]["summary_estimate"])
@@ -128,11 +135,13 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         url: Annotated[str, Field(description="Web address (http or https)")],
         question: Annotated[str | None, Field(description="What you want to know. Leave empty for a summary")] = None,
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
+        careful: CarefulArg = None,
     ) -> dict[str, object]:
         """Fetch a web page and have the free local model summarise it or answer a question about it, so the
         whole page never enters this conversation. The summary comes from untrusted web content."""
         page = guard(fetch_text, url, cfg.allow_private_urls)
-        out = guard(summarize, model, page["text"], question=question, max_words=max_words, label="web page")
+        out = guard(summarize, model, page["text"], question=question, max_words=max_words, label="web page",
+                    careful=careful, limits=limits)
         out = {"url": page["url"], "title": page["title"], **out}
         out["savings"] = savings.record("summarize_url", out["tokens"]["source_estimate"],
                                         out["tokens"]["summary_estimate"])
@@ -188,17 +197,30 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         full, the last lines, and (if the local model is running) the likely cause and fix. Use this first when
         an app, bot or script failed, instead of reading its log."""
         scan = guard(scan_log, files, path)
+        source = estimate_tokens(min(Path(scan["path"]).stat().st_size, 2 * 1024 * 1024))
         if explain and (scan["errors"] or question):
             ask = question or "What went wrong, what is the most likely cause, and how could it be fixed?"
+            log_lines, _cut = guard(_tail, Path(scan["path"]))
+            if question:      # bring in the lines the question is about, which may not be errors
+                hits = Source(log_lines).best_lines(
+                    [frozenset({w.lower()}) for w in question.split() if len(w) > 3], limit=12)
+                if hits:
+                    scan["matching_lines"] = [f"{n}: {log_lines[n - 1][:300]}" for n in sorted(hits)]
+            digest = log_digest(scan) + ("\n\nLines that match the question:\n" + "\n".join(
+                scan["matching_lines"]) if scan.get("matching_lines") else "")
             try:
-                answer, _ = model.chat(SYSTEM, f"Below are the errors pulled out of a log file. {ask} "
-                                       "Answer in at most 150 words.\n\n<log_errors>\n"
-                                       f"{log_digest(scan)[:budget_chars()]}\n</log_errors>", max_tokens=500)
-                scan["explanation"] = answer
+                answer, _ = model.chat(
+                    SYSTEM, f"Below are the errors pulled out of a log file, with their line numbers (cite them as "
+                    f"[L386]). {ask} Answer in at most 150 words: what happened, then the likely cause, then the "
+                    f"fix.\n\n<log_errors>\n{digest[:budget_chars()]}\n</log_errors>", max_tokens=600)
+                checked = finish(answer, Source(log_lines), model, source_tokens=source,
+                                 budget=limits.budget(source, careful=True), question=question,
+                                 check=limits.check)
+                scan["explanation"] = checked.pop("summary")
+                scan.update(checked)
                 scan["explained_by"] = model.backend().label
             except ModelError as e:
                 scan["explanation_unavailable"] = str(e)
-        source = estimate_tokens(min(Path(scan["path"]).stat().st_size, 2 * 1024 * 1024))
         scan["savings"] = savings.record("check_log", source, _out_tokens(scan))
         return scan
 
@@ -207,14 +229,17 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         path: Annotated[str, Field(description="Full path to the project folder")],
         question: Annotated[str | None, Field(description="What you want to know. Empty for an overview")] = None,
         max_words: Annotated[int, Field(ge=50, le=1500)] = 300,
+        careful: CarefulArg = None,
     ) -> dict[str, object]:
         """Overview of a whole project folder (what it is, how it's organised, how to run it, its state) from its
         README, config files and entry points, read by the local model. Use instead of opening its files one by
         one."""
         root, material = guard(project_material, files, path, budget_chars())
-        ask = question or ("What is this project, how is it organised, how do you run it, and what state is it "
-                           "in? Mention the main files by name.")
-        out = guard(summarize, model, material, question=ask, max_words=max_words, label="project")
+        ask = question or ("What is this project and what does it do (name its main features, commands or tools), "
+                           "how is it organised, how do you run it, and what state is it in? Mention the main "
+                           "files by name.")
+        out = guard(summarize, model, material, question=ask, max_words=max_words, label="project",
+                    careful=careful, limits=limits)
         out = {"project": str(root), **out}
         out["savings"] = savings.record("summarize_project", out["tokens"]["source_estimate"],
                                         out["tokens"]["summary_estimate"])
@@ -226,13 +251,15 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         commits: Annotated[int, Field(ge=1, le=100, description="How many recent commits to look at")] = 10,
         question: Annotated[str | None, Field(description="What you want to know. Empty for a summary")] = None,
         max_words: Annotated[int, Field(ge=50, le=1500)] = 250,
+        careful: CarefulArg = None,
     ) -> dict[str, object]:
         """What changed recently in a git project: recent commits plus uncommitted changes, summarised by the
         local model. Use instead of reading git log or diffs yourself."""
         root, material, full_tokens = guard(git_material, files, path, commits, budget_chars())
         ask = question or ("Summarise what changed: new features, fixes, anything unfinished or risky, and what "
                            "is not committed yet.")
-        out = guard(summarize, model, material, question=ask, max_words=max_words, label="git history")
+        out = guard(summarize, model, material, question=ask, max_words=max_words, label="git history",
+                    careful=careful, limits=limits)
         out = {"project": str(root), "commits_looked_at": commits, **out}
         out["tokens"]["source_estimate"] = max(out["tokens"]["source_estimate"], full_tokens)
         out["savings"] = savings.record("summarize_changes", out["tokens"]["source_estimate"],

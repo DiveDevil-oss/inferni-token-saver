@@ -24,6 +24,16 @@ EXAMPLE_CONFIG = """\
 # 32768 suits a 12-16 GB card with a 12B model; use 8192-16384 on 8 GB cards.
 # context_tokens = 32768
 
+# The cost/saving limit. Texts under return_whole_below tokens come back whole (exact; a summary isn't worth
+# the risk). Bigger ones come back as a checked answer plus the real lines behind it, costing at most
+# max_share of reading the whole text and never more than max_result_tokens.
+# return_whole_below = 3000
+# max_share = 0.15
+# max_result_tokens = 1500
+
+# Check the local model's answers against the text before Claude sees them. Costs a few seconds, not tokens.
+# check_answers = true
+
 # Let summarize_url fetch addresses on your own network (routers, local servers). Off by default.
 # allow_private_urls = false
 """

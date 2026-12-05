@@ -83,7 +83,7 @@ def test_check_log_still_works_without_a_local_model(cfg, root):
 
 
 def test_summarize_project_reads_key_files(cfg, model, fake, root):
-    (root / "README.md").write_text("# Thing\n" + "Explains the thing. " * 600)
+    (root / "README.md").write_text("# Thing\n" + "Explains the thing. " * 1200)
     (root / "main.py").write_text("print('run')\n")
     out = data(call(cfg, model, "summarize_project", {"path": str(root)}))
     assert out["summary"] == "SHORT SUMMARY" and "===== main.py" in fake.prompts[0]

@@ -47,7 +47,8 @@ def root(tmp_path):
 
 @pytest.fixture
 def cfg(root, tmp_path):
-    return Config(roots=[root], data_dir=tmp_path / "data")
+    # answer checking is tested on its own (test_grounded.py, test_checked_answers.py)
+    return Config(roots=[root], data_dir=tmp_path / "data", check_answers=False)
 
 
 @pytest.fixture

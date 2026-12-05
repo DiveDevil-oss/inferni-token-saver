@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.0 (2026-12-05)
+
+Fewer wrong answers, at a fixed small cost.
+
+- **Answers are checked before Claude sees them.** The local model cites line numbers for every point. Each
+  point is checked against those lines (its key words must be there, and names, versions and identifiers it
+  mentions must exist in the text), then the model judges it again seeing only that evidence. Points that pass
+  come with the real lines as `evidence`; points that don't are listed apart under `unverified` with the reason.
+  Guesses ("Likely: …") about things the text never mentions are always removed, along with advice that rests
+  on them. Results include a `check` tally.
+- **A cost/saving limit:** texts under 3,000 tokens come back whole; above that, a result costs at most 15% of
+  reading the whole text and never more than 1,500 tokens (25% / 2,500 in careful mode). All configurable:
+  `return_whole_below`, `max_share`, `max_result_tokens`, `check_answers`.
+- **Reads the relevant parts first:** a question about a text too long for one pass reads the stretches that
+  match the question (plus the top of the file) instead of every part.
+- **Careful mode:** debugging and exact-detail questions automatically get more checking and more real lines;
+  the summarising tools take `careful` to choose.
+- If nothing in an answer holds up, Claude gets the exact lines that match the question instead.
+- `check_log` explanations are checked the same way, and a question brings in the log lines it's about.
+- `summarize_project` names the project's main features, commands or tools.
+- The local model now answers with temperature 0: the same question gets the same answer.
+- Fixed: long files with many short lines could overflow the model's context.
+- **Test set:** `evals/` has 20 questions with known answers about real files and a script that scores
+  correctness, tokens and time against the real local model.
+
 ## 0.2.0 (2026-12-05)
 
 - **Savings summary:** every tool result shows tokens saved by that call, today and in total. `token_savings`

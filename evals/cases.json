@@ -1,0 +1,25 @@
+{
+  "about": "Questions with known answers, checked by hand against the files. Paths are relative to --base (the folder that holds your projects). Every 'must' pattern has to appear in the answer and no 'must_not' pattern may. Python regexes, case-sensitive unless they start with (?i).",
+  "cases": [
+    {"id": "bootstrap-version", "tool": "summarize_file", "args": {"path": "Fleet manager/app/web/assets/vendor/bootstrap/js/bootstrap.bundle.js", "question": "Which Bootstrap version is this and under what licence?"}, "must": ["5\\.3\\.7", "MIT"]},
+    {"id": "bootstrap-overview", "tool": "summarize_file", "args": {"path": "Fleet manager/app/web/assets/vendor/bootstrap/js/bootstrap.bundle.js"}, "must": ["(?i)bootstrap", "(?i)popper"]},
+    {"id": "api-checkauth", "tool": "summarize_file", "args": {"path": "Fleet manager/app/web/routes/api.js", "question": "Most routes use checkAdmin. Which routes use checkAuth instead?"}, "must": ["purchaseGreeting", "purchaseCountdown", "/application\\b"]},
+    {"id": "api-deletefleet", "tool": "summarize_file", "args": {"path": "Fleet manager/app/web/routes/api.js", "question": "Which route deletes a fleet, and which HTTP method does it use?"}, "must": ["deleteFleet", "POST|post"]},
+    {"id": "api-no-upload", "tool": "summarize_file", "args": {"path": "Fleet manager/app/web/routes/api.js", "question": "Is there a route for uploading files? Answer yes or no first."}, "must": ["(?i)^\\W*no\\b|\\bnone\\b|does not|doesn't|not (contain|have|include)|no route"], "must_not": ["(?i)^\\W*yes\\b"]},
+    {"id": "dashboard-port", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/web_dashboard.py", "question": "What host and port does the dashboard serve on by default?"}, "must": ["127\\.0\\.0\\.1", "8765"]},
+    {"id": "dashboard-vnc", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/web_dashboard.py", "question": "How does the dashboard handle VNC connections?"}, "must": ["(?i)relay"]},
+    {"id": "panel-mcp-requests", "tool": "summarize_file", "args": {"path": "inferni-app-manager/ui/control_panel.py", "question": "How does the panel handle start and stop requests that come from Inferni MCP?"}, "must": ["(?i)bridge"]},
+    {"id": "panel-stop-all", "tool": "summarize_file", "args": {"path": "inferni-app-manager/ui/control_panel.py", "question": "What happens when the user clicks Stop all?"}, "must": ["(?i)confirm|askyesno|asks?\\b", "(?i)stop"]},
+    {"id": "rfb-security", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/web/novnc/core/rfb.js", "question": "Which security types does this RFB client support?"}, "must": ["(?i)vnc ?auth", "(?i)tight", "(?i)vencrypt"]},
+    {"id": "rfb-wheel-step", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/web/novnc/core/rfb.js", "question": "What is WHEEL_STEP set to?"}, "must": ["\\b50\\b"]},
+    {"id": "embeds-interval", "tool": "summarize_file", "args": {"path": "Omega_Igni/cogs/rotating_embeds.py", "question": "How often do the panels update, and which setting controls it?"}, "must": ["update_interval_seconds"]},
+    {"id": "embeds-list", "tool": "summarize_file", "args": {"path": "Omega_Igni/cogs/rotating_embeds.py", "question": "Which embeds does this cog build? List them."}, "must": ["(?i)pulse", "(?i)trend", "(?i)elo", "(?i)voice", "(?i)fleet"]},
+    {"id": "lab-build-plan", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/lab.py", "question": "What does build_plan work out?"}, "must": ["(?i)reference", "(?i)remov", "(?i)python"]},
+    {"id": "lab-no-requests", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/lab.py", "question": "Does this file import the requests library? Answer yes or no first."}, "must": ["(?i)^\\W*no\\b|does not|doesn't|not import"], "must_not": ["(?i)^\\W*yes\\b"]},
+    {"id": "network-schedule", "tool": "summarize_file", "args": {"path": "Inferni Control Lab/network.py", "question": "How often does it check the line, the devices and the port forwards, and does it ever log in to the hub?"}, "must": ["(?i)minute", "(?i)(5|five) minutes", "(?i)never|does not|doesn't|without"]},
+    {"id": "fake-discord", "tool": "summarize_file", "args": {"path": "Fleet manager/sim/fake-discord.js", "question": "What is this file for?"}, "must": ["(?i)in-memory|simulat|fake|sandbox|mock", "(?i)discord"]},
+    {"id": "log-dashboard", "tool": "check_log", "args": {"path": "Inferni Control Lab/dashboard_data/dashboard.log"}, "must": ["(?i)vnc"], "must_not": ["(?i)firewall|antivirus"]},
+    {"id": "log-voice", "tool": "check_log", "args": {"path": "Omega_Igni/logs/bot.log", "question": "Why doesn't voice work?"}, "must": ["PyNaCl"]},
+    {"id": "project-mcp", "tool": "summarize_project", "args": {"path": "inferni-mcp-server"}, "must": ["(?i)\\bmcp\\b", "list_apps|start_app|read_logs|pc_health|crash_report|stop_app"]}
+  ]
+}

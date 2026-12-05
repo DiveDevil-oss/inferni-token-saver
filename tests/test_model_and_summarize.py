@@ -4,7 +4,9 @@ from conftest import FakeOllama
 
 from inferni_token_saver.config import Config
 from inferni_token_saver.model import LocalModel, ModelError
-from inferni_token_saver.summarize import split_parts, summarize
+from inferni_token_saver.summarize import Limits, number, split_parts, summarize
+
+OFF = Limits(check=False)
 
 
 def _model(cfg, fake):
@@ -47,7 +49,7 @@ def test_ollama_gets_the_context_size_and_thinking_is_stripped(cfg):
 
 
 def test_small_text_is_summarised_in_one_call(model, fake):
-    out = summarize(model, "short text " * 1000, question="what is it?")
+    out = summarize(model, "short text " * 2000, question="what is it?", limits=OFF)
     assert len(fake.prompts) == 1 and "what is it?" in fake.prompts[0]
     assert out["summary"] == "SHORT SUMMARY" and out["parts_read"] == 1
     assert out["tokens"]["source_estimate"] > out["tokens"]["summary_estimate"]
@@ -59,8 +61,8 @@ def test_long_text_is_read_in_parts_then_combined(root, tmp_path):
                       else "a note")
     m = _model(cfg, fake)
     text = "\n".join(f"line {i} " + "x" * 60 for i in range(1000))
-    out = summarize(m, text)
-    parts = len(split_parts(text, 4096))
+    out = summarize(m, text, limits=OFF)
+    parts = len(split_parts(number(text.splitlines()), 4096))   # read with line numbers
     assert parts > 2 and out["parts_read"] == parts
     assert len(fake.prompts) == parts + 1                      # one per part, plus combining
     combine = fake.prompts[-1]
@@ -68,7 +70,7 @@ def test_long_text_is_read_in_parts_then_combined(root, tmp_path):
 
 
 def test_secrets_never_reach_the_local_model(model, fake):
-    summarize(model, "filler " * 1000 + "config: token = ghp_" + "b" * 36)
+    summarize(model, "filler " * 3000 + "config: token = ghp_" + "b" * 36, limits=OFF)
     assert "ghp_" not in fake.prompts[0]
 
 
@@ -82,8 +84,8 @@ def test_huge_text_is_capped_and_says_so(root, tmp_path, monkeypatch):
     monkeypatch.setattr("inferni_token_saver.summarize.MAX_PARTS", 3)
     cfg = Config(roots=[root], data_dir=tmp_path, context_tokens=4096)
     fake = FakeOllama()
-    out = summarize(_model(cfg, fake), "word " * 20000)
-    assert out["parts_read"] == 3 and "only the first" in out["note"]
+    out = summarize(_model(cfg, fake), "word " * 20000, limits=OFF)
+    assert out["parts_read"] == 3 and "only about the first" in out["note"]
     assert len(fake.prompts) == 4
 
 

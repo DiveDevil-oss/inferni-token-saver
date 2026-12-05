@@ -25,7 +25,8 @@ ENV_CONFIG = "INFERNI_TS_CONFIG"
 ENV_ROOTS = "INFERNI_TS_ROOTS"
 ENV_MODEL = "INFERNI_TS_MODEL"
 ENV_DATA_DIR = "INFERNI_TS_DATA_DIR"
-KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir"}
+KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir",
+         "return_whole_below", "max_share", "max_result_tokens", "check_answers"}
 
 
 class ConfigError(ValueError):
@@ -41,6 +42,13 @@ class Config:
     context_tokens: int = 32768
     allow_private_urls: bool = False
     data_dir: Path = field(default_factory=lambda: default_data_dir())
+    # The cost/saving limit: texts smaller than return_whole_below tokens come back whole; otherwise a result
+    # (checked answer plus the real lines behind it) costs at most max_share of the whole text, capped at
+    # max_result_tokens. check_answers checks the local model's answer against the text.
+    return_whole_below: int = 3000
+    max_share: float = 0.15
+    max_result_tokens: int = 1500
+    check_answers: bool = True
     source: Path | None = None
 
 
@@ -106,6 +114,19 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(data["allow_private_urls"], bool):
             raise ConfigError("allow_private_urls must be true or false")
         cfg.allow_private_urls = data["allow_private_urls"]
+    limits = {"return_whole_below": (int, 0, 1_000_000), "max_result_tokens": (int, 100, 100_000),
+              "max_share": (float, 0.01, 1.0)}
+    for key, (kind, lo, hi) in limits.items():
+        if key in data:
+            v = data[key]
+            wrong_type = isinstance(v, bool) or not isinstance(v, kind if kind is int else (int, float))
+            if wrong_type or not lo <= v <= hi:
+                raise ConfigError(f"{key} must be a number between {lo} and {hi}")
+            setattr(cfg, key, kind(v))
+    if "check_answers" in data:
+        if not isinstance(data["check_answers"], bool):
+            raise ConfigError("check_answers must be true or false")
+        cfg.check_answers = data["check_answers"]
     if "data_dir" in data:
         cfg.data_dir = _path(data["data_dir"], base)
     return cfg

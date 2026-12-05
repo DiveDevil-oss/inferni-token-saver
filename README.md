@@ -37,6 +37,38 @@ Measured on an RTX 5060 Ti (16 GB) with `gemma4:12b` in Ollama:
 All four answers were checked against the files and were correct. The first summary after the model has
 been idle takes longer (up to a minute or so) while the model loads onto the graphics card.
 
+### How answers are checked
+
+A small local model can get things wrong, and Claude can't tell when it only sees the summary. So every
+answer is checked on your PC before Claude sees it:
+
+1. The local model cites line numbers for each point it makes.
+2. Each point is checked against those lines: its key words must be there, and any name, version or identifier
+   it mentions must exist in the text.
+3. The model judges each point again, this time seeing only that point's evidence lines.
+
+Claude gets the points that pass, with the **real lines** behind them, so it sees evidence rather than the
+model's word. Points that don't pass are listed apart, under `unverified`, with the reason. Guesses about
+things the text never mentions (such as "probably a firewall" for a log that doesn't mention one) are always
+removed, along with any advice that rests on them. If nothing in an answer holds up, Claude gets the exact lines
+that match the question instead.
+
+**The cost/saving limit:** texts under 3,000 tokens come back whole, since a summary isn't worth the risk.
+Above that, a result costs at most 15% of reading the whole text, and never more than 1,500 tokens.
+Debugging and exact-detail questions get **careful mode**: more checking and more real lines (up to 25% or
+2,500 tokens). The checking itself runs on your PC, so it costs a few seconds, not Claude usage.
+
+Measured on 20 questions with known answers about real code, logs and libraries (`evals/`, RTX 5060 Ti,
+`gemma4:12b`):
+
+| | Correct | Claude read (all 20) | Saved | Time (all 20) |
+|---|---|---|---|---|
+| 0.2.0 (summaries unchecked) | 18 / 20 | 5,400 tokens | 99% | 258 s |
+| 0.3.0 (checked, with evidence) | **20 / 20** | 9,000 tokens | 98% | 275 s |
+
+The 20 files would have cost about 320,000 tokens to read in full. Of 116 points the model made, 8 were set
+apart as unverified, including a wrong "firewall" guess that 0.2.0 passed straight to Claude.
+
 **When it helps:** working with logs, code, documents and web pages, or long chats you can hand off.
 **When it doesn't:** ordinary back-and-forth chat. Short files are returned whole, because a summary
 wouldn't be cheaper.
@@ -187,6 +219,12 @@ model = "gemma4:12b"
 # How much text the local model reads at once, in tokens. More needs more graphics memory.
 # 32768 suits a 12-16 GB card with a 12B model; use 8192-16384 on 8 GB cards.
 context_tokens = 32768
+
+# The cost/saving limit (see "How answers are checked").
+return_whole_below = 3000   # tokens: smaller texts come back whole
+max_share = 0.15            # a result costs at most this share of reading the whole text...
+max_result_tokens = 1500    # ...and never more than this
+check_answers = true        # check the local model's answers before Claude sees them
 ```
 
 | Flag | Environment variable | Does |
@@ -219,8 +257,9 @@ context_tokens = 32768
   local servers) unless you set `allow_private_urls = true`.
 - **Local.** Summaries are made on your PC. Nothing is sent anywhere except the page you ask
   `summarize_url` to fetch.
-- **Summaries can be wrong.** A local model can miss things. For anything important, have Claude check the
-  exact lines with `search_files` or `read_lines`.
+- **Summaries are checked, but can still miss things.** Answers are checked against the text (see above), but
+  a summary can leave out something that mattered. For anything important, have Claude read the cited lines
+  with `read_lines`.
 
 See [SECURITY.md](SECURITY.md) to report a problem.
 
@@ -234,6 +273,15 @@ python -m venv .venv
 ```
 
 The tests use a fake local model, so they run without Ollama. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+To measure answer quality with your real local model, write questions with known answers about your own files
+(see `evals/cases.json` for the format) and run:
+
+```powershell
+.venv\Scripts\python evals\run_evals.py --base C:\path\to\your\projects --cases my_cases.json
+```
+
+It prints how many answers were right, how many tokens Claude would read, and the time taken.
 Licensed under [MIT](LICENSE).
 
 Also by Inferni: [Inferni MCP](https://github.com/DiveDevil-oss/inferni-mcp-server), which lets your AI see and
