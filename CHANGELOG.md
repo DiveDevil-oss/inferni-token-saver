@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 (2026-12-05)
+
+- **Savings summary:** every tool result shows tokens saved by that call, today and in total. `token_savings`
+  now breaks it down by today, the last 7 days, all time, tool and day, and `inferni-token-saver --savings`
+  prints the same in a terminal.
+- **`check_log`:** errors in a log grouped by type with counts, the latest traceback in full, the last lines,
+  and the likely cause and fix from the local model (still useful without one).
+- **`summarize_project`:** overview of a project folder from its README, config files and entry points.
+- **`summarize_changes`:** what changed recently in a git project, including uncommitted work.
+- **Prompts in Claude's + menu:** Save a handoff, Continue from a handoff, Check a log, Explain a project,
+  Token savings.
+- Fixed: the secret blanker hid ordinary text such as "Co-Authored-By: Claude"; it now only matches whole
+  secret words (still catching names like `DISCORD_TOKEN`).
+
 ## 0.1.0 (2026-12-05)
 
 First release.

@@ -61,13 +61,28 @@ def test_handoffs_save_list_and_load(tmp_path):
         h.load("nope")
 
 
-def test_savings_add_up(tmp_path):
+def test_savings_add_up_by_tool_and_day(tmp_path):
     s = Savings(tmp_path / "s.json")
-    s.record("summarize_file", 10000, 200)
-    s.record("search_files", 3000, 100)
-    r = s.report()
-    assert r["tokens_saved_estimate"] == 12700 and r["percent_saved"] == 98
-    assert r["by_tool"]["summarize_file"] == {"uses": 1, "saved_estimate": 9800}
+    assert s.report()["headline"].startswith("Nothing saved yet")
+    s.record("summarize_file", 10000, 200, today="2026-11-20")      # more than a week ago
+    running = s.record("search_files", 3000, 100, today="2026-12-04")
+    assert running == {"this_call": 2900, "today": 2900, "all_time": 12700}
+    s.record("summarize_file", 5000, 100, today="2026-12-05")
+    r = s.report(today="2026-12-05")
+    assert r["today"] == {"saved": 4900, "uses": 1}
+    assert r["last_7_days"] == {"saved": 7800, "uses": 2}
+    assert r["all_time"]["saved"] == 17600 and r["all_time"]["percent_saved"] == 98
+    assert list(r["by_tool"]) == ["summarize_file", "search_files"]          # biggest saver first
+    assert r["by_day"] == {"2026-11-20": 9800, "2026-12-04": 2900, "2026-12-05": 4900}
+    assert "17,600 tokens over 3 uses" in r["headline"]
+
+
+def test_savings_terminal_report(tmp_path):
+    from inferni_token_saver.__main__ import format_savings
+    s = Savings(tmp_path / "s.json")
+    s.record("check_log", 20000, 400, today="2026-12-05")
+    text = format_savings(s.report(today="2026-12-05"))
+    assert "Today" in text and "19,600" in text and "check_log" in text and "#" in text
 
 
 # ---------------------------------------------------------------- config

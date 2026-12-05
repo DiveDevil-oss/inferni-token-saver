@@ -65,9 +65,40 @@ wouldn't be cheaper.
 | `summarize_file` | Local model reads a file and answers a question or summarises it | Yes |
 | `summarize_url` | Local model reads a web page and answers a question or summarises it | Yes |
 | `save_handoff` / `list_handoffs` / `load_handoff` | Carry a long chat's progress into a fresh chat | No |
-| `token_savings` | Tokens saved so far, and whether the local model is ready | No |
+| `check_log` | Errors in a log grouped by type, the latest traceback, and the likely cause and fix | Optional (for the explanation) |
+| `summarize_project` | Overview of a project folder from its README, config and entry points | Yes |
+| `summarize_changes` | What changed recently in a git project, including uncommitted work | Yes |
+| `token_savings` | Savings summary (today, last 7 days, all time, by tool and day) and local model status | No |
 
-Without a local model the search, read and handoff tools still work, so it's useful on any PC.
+Without a local model the search, read, log and handoff tools still work, so it's useful on any PC.
+
+### Shortcuts in Claude's + menu
+
+Inferni Token Saver adds ready-made prompts to Claude Desktop's **+** menu, so common jobs are one click:
+**Save a handoff**, **Continue from a handoff**, **Check a log**, **Explain a project** and **Token savings**.
+
+### Savings summary
+
+Every result includes a `savings` line (tokens saved by that call, today and in total), so Claude can tell you
+as it goes. Ask *"how much has the token saver saved?"* for the full breakdown, or run this in a terminal
+(example output):
+
+```powershell
+inferni-token-saver --savings
+```
+
+```
+Inferni Token Saver: estimated tokens kept out of your AI chats
+
+  Today                19,600   (4 uses)
+  Last 7 days          84,210   (23 uses)
+  All time            142,880   (41 uses since 2026-12-05, 96% less than reading in full)
+
+  By tool:
+    summarize_file          88,400   (12 uses)
+    check_log               31,050   (9 uses)
+    ...
+```
 
 ## Install
 
@@ -169,8 +200,10 @@ context_tokens = 32768
 
 - **Start new chats often.** A long chat re-reads everything on every message. When a chat gets long, ask
   Claude to *"save a handoff"*, then in a new chat say *"load my latest handoff"*.
-- **Ask questions, not "read this".** *"What does the error at the end of bot.log mean?"* lets Claude search or
-  summarise instead of reading the whole log.
+- **Give Claude the file's path instead of attaching it.** An attached or pasted file goes into the chat in
+  full before any tool can help; a path lets Claude search or summarise it.
+- **Ask questions, not "read this".** *"Why did my bot crash? The log is C:ots\mybotot.log"* lets
+  Claude use `check_log` instead of reading the whole log.
 - **Switch off connectors you don't need** in a chat (+ → Plugins → Connectors). Every connector that's on
   adds its tool descriptions to every message.
 - **Ask Claude for `token_savings`** now and then to see what it's saving you.

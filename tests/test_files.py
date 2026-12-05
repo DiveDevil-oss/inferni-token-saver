@@ -86,3 +86,14 @@ def test_utf16_and_bom_files_are_text(root):
 def test_estimate_tokens():
     assert estimate_tokens("abcd" * 100) == 100
     assert estimate_tokens(0) == 1
+
+
+@pytest.mark.parametrize("line,hidden", [
+    ("DISCORD_TOKEN=abcdefghijk123", True),
+    ("api-key: 'zyxwvutsrq'", True),
+    ("Co-Authored-By: Claude Opus 5.5", False),
+    ("tokens: 1234567", False),
+    ("Author: Somebody Important", False),
+])
+def test_redaction_catches_secret_names_but_not_ordinary_words(line, hidden):
+    assert (REDACTED in redact(line)) is hidden

@@ -24,7 +24,8 @@ def test_tools_and_annotations(cfg, model):
             return {t.name: t for t in (await c.list_tools()).tools}
     tools = anyio.run(run)
     assert set(tools) == {"file_info", "search_files", "read_lines", "list_folder", "summarize_file",
-                          "summarize_url", "save_handoff", "list_handoffs", "load_handoff", "token_savings"}
+                          "summarize_url", "save_handoff", "list_handoffs", "load_handoff", "token_savings",
+                          "check_log", "summarize_project", "summarize_changes"}
     assert all(t.annotations.read_only_hint for n, t in tools.items() if n != "save_handoff")
     assert not tools["save_handoff"].annotations.destructive_hint
 
@@ -35,8 +36,9 @@ def test_search_then_read(cfg, model, root):
     assert hits["matches"][0]["line"] == 3
     part = data(call(cfg, model, "read_lines", {"path": str(root / "bot.log"), "start": 2, "count": 3}))
     assert part["lines"][1] == "3: ERROR: lost connection"
+    assert part["savings"]["all_time"] > part["savings"]["this_call"] > 0
     saved = data(call(cfg, model, "token_savings"))
-    assert saved["tokens_saved_estimate"] > 8000 and saved["local_model"]["ready"]
+    assert saved["all_time"]["saved"] > 8000 and saved["local_model"]["ready"]
 
 
 def test_summarize_file_reports_savings(cfg, model, fake, root):
@@ -58,3 +60,42 @@ def test_handoff_round_trip(cfg, model):
                                            "next_steps": "Write README"}))
     assert data(call(cfg, model, "list_handoffs"))["handoffs"][0]["title"] == "Token saver build"
     assert "Write README" in data(call(cfg, model, "load_handoff"))["handoff"]
+
+
+def test_check_log_explains_with_the_local_model(cfg, model, fake, root):
+    (root / "bot.log").write_text("start\nERROR discord.errors.LoginFailure: Improper token\n" + "ok\n" * 3000)
+    out = data(call(cfg, model, "check_log", {"path": str(root / "bot.log")}))
+    assert out["errors"] == 1 and out["explanation"] == "SHORT SUMMARY"
+    assert "LoginFailure" in fake.prompts[0] and out["savings"]["this_call"] > 0
+
+
+def test_check_log_still_works_without_a_local_model(cfg, root):
+    import httpx
+
+    from inferni_token_saver.model import LocalModel
+
+    def down(request):
+        raise httpx.ConnectError("refused")
+    offline = LocalModel(cfg, client=httpx.Client(transport=httpx.MockTransport(down)))
+    (root / "bot.log").write_text("ERROR boom\n")
+    out = data(call(cfg, offline, "check_log", {"path": str(root / "bot.log")}))
+    assert out["errors"] == 1 and "No local model app" in out["explanation_unavailable"]
+
+
+def test_summarize_project_reads_key_files(cfg, model, fake, root):
+    (root / "README.md").write_text("# Thing\n" + "Explains the thing. " * 600)
+    (root / "main.py").write_text("print('run')\n")
+    out = data(call(cfg, model, "summarize_project", {"path": str(root)}))
+    assert out["summary"] == "SHORT SUMMARY" and "===== main.py" in fake.prompts[0]
+
+
+def test_prompts_are_offered(cfg, model):
+    async def run():
+        async with Client(build_server(cfg, model)) as c:
+            listed = (await c.list_prompts()).prompts
+            got = await c.get_prompt("check_a_log", {"path": "C:/logs/bot.log"})
+            return listed, got
+    listed, got = anyio.run(run)
+    assert {p.name for p in listed} == {"handoff", "continue_handoff", "check_a_log", "explain_project",
+                                        "show_savings"}
+    assert "check_log on C:/logs/bot.log" in got.messages[0].content.text

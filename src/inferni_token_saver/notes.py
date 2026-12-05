@@ -77,13 +77,25 @@ class Savings:
         except (OSError, ValueError):
             return {}
 
-    def record(self, tool: str, source_tokens: int, result_tokens: int) -> None:
+    @staticmethod
+    def _bucket(d: dict) -> dict:
+        return {"uses": int(d.get("uses", 0)), "source": int(d.get("source", 0)), "result": int(d.get("result", 0))}
+
+    @staticmethod
+    def _saved(b: dict) -> int:
+        return max(0, b["source"] - b["result"])
+
+    def record(self, tool: str, source_tokens: int, result_tokens: int, today: str | None = None) -> dict[str, int]:
+        """Add one use, and return the running totals so the tool can show them."""
         data = self._read()
-        data.setdefault("since", time.strftime("%Y-%m-%d"))
-        t = data.setdefault("tools", {}).setdefault(tool, {"uses": 0, "source": 0, "result": 0})
-        t["uses"] += 1
-        t["source"] += int(source_tokens)
-        t["result"] += int(result_tokens)
+        today = today or time.strftime("%Y-%m-%d")
+        data.setdefault("since", today)
+        tool_bucket = data.setdefault("tools", {}).setdefault(tool, {})
+        day_bucket = data.setdefault("days", {}).setdefault(today, {})
+        for bucket in (tool_bucket, day_bucket):
+            b = self._bucket(bucket)
+            bucket.update(uses=b["uses"] + 1, source=b["source"] + int(source_tokens),
+                          result=b["result"] + int(result_tokens))
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
@@ -91,15 +103,35 @@ class Savings:
             tmp.replace(self.path)
         except OSError:
             pass  # the tally is nice to have, never worth failing a tool call over
+        return {"this_call": max(0, int(source_tokens) - int(result_tokens)),
+                "today": self._saved(self._bucket(data["days"][today])),
+                "all_time": sum(self._saved(self._bucket(t)) for t in data["tools"].values())}
 
-    def report(self) -> dict:
+    def report(self, today: str | None = None) -> dict:
         data = self._read()
-        tools = data.get("tools", {})
+        today = today or time.strftime("%Y-%m-%d")
+        tools = {k: self._bucket(v) for k, v in data.get("tools", {}).items()}
+        days = {k: self._bucket(v) for k, v in data.get("days", {}).items()}
+        week_start = time.strftime("%Y-%m-%d", time.localtime(time.mktime(time.strptime(today, "%Y-%m-%d"))
+                                                              - 6 * 86400))
+        week = [b for d, b in days.items() if week_start <= d <= today]
         source = sum(t["source"] for t in tools.values())
-        result = sum(t["result"] for t in tools.values())
-        saved = max(0, source - result)
-        return {"since": data.get("since"), "tokens_saved_estimate": saved,
-                "percent_saved": round(100 * saved / source) if source else 0,
-                "by_tool": {k: {"uses": v["uses"], "saved_estimate": max(0, v["source"] - v["result"])}
-                            for k, v in sorted(tools.items())},
-                "note": "Estimates: tokens Claude would have read without these tools, minus what it read instead."}
+        saved = sum(self._saved(t) for t in tools.values())
+        uses = sum(t["uses"] for t in tools.values())
+        out = {
+            "since": data.get("since"),
+            "today": {"saved": self._saved(days[today]) if today in days else 0,
+                      "uses": days[today]["uses"] if today in days else 0},
+            "last_7_days": {"saved": sum(self._saved(b) for b in week), "uses": sum(b["uses"] for b in week)},
+            "all_time": {"saved": saved, "uses": uses, "percent_saved": round(100 * saved / source) if source else 0},
+            "by_tool": {k: {"uses": v["uses"], "saved": self._saved(v)}
+                        for k, v in sorted(tools.items(), key=lambda kv: -self._saved(kv[1]))},
+            "by_day": {d: self._saved(b) for d, b in sorted(days.items())[-14:]},
+            "note": "Token estimates: what Claude would have read without these tools, minus what it read instead.",
+        }
+        if uses:
+            out["headline"] = (f"Saved about {saved:,} tokens over {uses} uses since {data.get('since')} "
+                               f"({out['all_time']['percent_saved']}% less than reading everything in full).")
+        else:
+            out["headline"] = "Nothing saved yet. Savings appear once Claude uses these tools on files or pages."
+        return out

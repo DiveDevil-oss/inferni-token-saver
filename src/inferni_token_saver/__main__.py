@@ -29,6 +29,24 @@ EXAMPLE_CONFIG = """\
 """
 
 
+def format_savings(r: dict) -> str:
+    """The savings report as a few readable lines for a terminal."""
+    if not r["all_time"]["uses"]:
+        return r["headline"]
+    lines = ["Inferni Token Saver: estimated tokens kept out of your AI chats", "",
+             f"  Today          {r['today']['saved']:>12,}   ({r['today']['uses']} uses)",
+             f"  Last 7 days    {r['last_7_days']['saved']:>12,}   ({r['last_7_days']['uses']} uses)",
+             f"  All time       {r['all_time']['saved']:>12,}   ({r['all_time']['uses']} uses since {r['since']}, "
+             f"{r['all_time']['percent_saved']}% less than reading in full)", "", "  By tool:"]
+    lines += [f"    {name:<20}{t['saved']:>12,}   ({t['uses']} uses)" for name, t in r["by_tool"].items()]
+    if r["by_day"]:
+        peak = max(r["by_day"].values()) or 1
+        lines += ["", "  Last 14 days:"]
+        lines += [f"    {day}  {'#' * max(1, round(28 * v / peak)) if v else '':<28} {v:,}"
+                  for day, v in r["by_day"].items()]
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="inferni-token-saver",
                                  description="MCP server that keeps big files and pages out of Claude's chats.")
@@ -37,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", help="local model to use, e.g. gemma4:12b (overrides the config)")
     ap.add_argument("--check", action="store_true", help="print the settings and local model status, then exit")
     ap.add_argument("--init", action="store_true", help="create an example config file, then exit")
+    ap.add_argument("--savings", action="store_true", help="show how many tokens have been saved, then exit")
     ap.add_argument("--version", action="version", version=f"inferni-token-saver {__version__}")
     args = ap.parse_args(argv)
 
@@ -55,6 +74,11 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         log(str(e))
         return 2
+
+    if args.savings:
+        from .notes import Savings
+        print(format_savings(Savings(cfg.data_dir / "savings.json").report()))
+        return 0
 
     if args.check:
         from .model import LocalModel, ModelError

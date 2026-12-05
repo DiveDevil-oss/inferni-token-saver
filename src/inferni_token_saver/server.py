@@ -15,7 +15,8 @@ from .config import Config
 from .files import FileError, Files, estimate_tokens
 from .model import LocalModel, ModelError
 from .notes import Handoffs, NoteError, Savings
-from .summarize import summarize
+from .scenarios import git_material, log_digest, project_material, scan_log
+from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, summarize
 from .web import WebError, fetch_text
 
 INSTRUCTIONS = """\
@@ -24,7 +25,10 @@ Inferni Token Saver keeps large files and web pages out of this conversation, wh
 - To find something, use search_files: it returns only the matching lines. Then read_lines for the part you need.
 - For a big file or a web page, use summarize_file or summarize_url with a question: a free model on the
   user's PC reads it and you get a short answer. Read the whole thing only if the user really needs every line.
+- Shortcuts: check_log for "why did my app/bot fail?", summarize_project for "what is this project?",
+  summarize_changes for "what changed recently?" in a git project.
 - When this chat has grown long, offer save_handoff so the user can continue in a fresh chat (load_handoff).
+- Results include "savings" (estimated tokens kept out of this chat). Mention them briefly when they're large.
 """
 
 PathArg = Annotated[str, Field(description="Full path to a file or folder")]
@@ -78,7 +82,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         root = files.resolve(path)
         hit = {m["file"] for m in out["matches"]}
         source = sum(whole_file_tokens(root / f if root.is_dir() else root) for f in hit)
-        savings.record("search_files", source, _out_tokens(out))
+        out["savings"] = savings.record("search_files", source, _out_tokens(out))
         return out
 
     @mcp.tool(annotations=ro)
@@ -89,7 +93,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     ) -> dict[str, object]:
         """Read part of a text file, with line numbers. Use search_files first to find the right lines."""
         out = guard(files.read_lines, path, start, count)
-        savings.record("read_lines", whole_file_tokens(files.resolve(path)), _out_tokens(out))
+        out["savings"] = savings.record("read_lines", whole_file_tokens(files.resolve(path)), _out_tokens(out))
         return out
 
     @mcp.tool(annotations=ro)
@@ -115,7 +119,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         text = guard(files.read_text, p)
         out = guard(summarize, model, text, question=question, max_words=max_words, label="file")
         out = {"path": str(p), **out}
-        savings.record("summarize_file", out["tokens"]["source_estimate"], out["tokens"]["summary_estimate"])
+        out["savings"] = savings.record("summarize_file", out["tokens"]["source_estimate"],
+                                        out["tokens"]["summary_estimate"])
         return out
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
@@ -129,7 +134,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         page = guard(fetch_text, url, cfg.allow_private_urls)
         out = guard(summarize, model, page["text"], question=question, max_words=max_words, label="web page")
         out = {"url": page["url"], "title": page["title"], **out}
-        savings.record("summarize_url", out["tokens"]["source_estimate"], out["tokens"]["summary_estimate"])
+        out["savings"] = savings.record("summarize_url", out["tokens"]["source_estimate"],
+                                        out["tokens"]["summary_estimate"])
         return out
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
@@ -157,8 +163,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
 
     @mcp.tool(annotations=ro)
     def token_savings() -> dict[str, object]:
-        """How many tokens these tools have kept out of Claude's chats so far (estimates), and whether the local
-        model is ready."""
+        """Savings summary: estimated tokens these tools kept out of Claude's chats today, in the last 7 days and in
+        total, by tool and by day, and whether the local model is ready."""
         out = savings.report()
         try:
             b = model.backend(refresh=True)
@@ -167,5 +173,97 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         except ModelError as e:
             out["local_model"] = {"ready": False, "problem": str(e)}
         return out
+
+    # ------------------------------------------------------------ one-step jobs
+    def budget_chars() -> int:
+        return (cfg.context_tokens - RESERVED_TOKENS) * CHARS_PER_TOKEN_SAFE
+
+    @mcp.tool(annotations=ro)
+    def check_log(
+        path: PathArg,
+        question: Annotated[str | None, Field(description="Anything specific to look for")] = None,
+        explain: Annotated[bool, Field(description="Have the local model explain the likely cause and fix")] = True,
+    ) -> dict[str, object]:
+        """Find what went wrong in a log: errors grouped by type with counts, the latest error and traceback in
+        full, the last lines, and (if the local model is running) the likely cause and fix. Use this first when
+        an app, bot or script failed, instead of reading its log."""
+        scan = guard(scan_log, files, path)
+        if explain and (scan["errors"] or question):
+            ask = question or "What went wrong, what is the most likely cause, and how could it be fixed?"
+            try:
+                answer, _ = model.chat(SYSTEM, f"Below are the errors pulled out of a log file. {ask} "
+                                       "Answer in at most 150 words.\n\n<log_errors>\n"
+                                       f"{log_digest(scan)[:budget_chars()]}\n</log_errors>", max_tokens=500)
+                scan["explanation"] = answer
+                scan["explained_by"] = model.backend().label
+            except ModelError as e:
+                scan["explanation_unavailable"] = str(e)
+        source = estimate_tokens(min(Path(scan["path"]).stat().st_size, 2 * 1024 * 1024))
+        scan["savings"] = savings.record("check_log", source, _out_tokens(scan))
+        return scan
+
+    @mcp.tool(annotations=ro)
+    def summarize_project(
+        path: Annotated[str, Field(description="Full path to the project folder")],
+        question: Annotated[str | None, Field(description="What you want to know. Empty for an overview")] = None,
+        max_words: Annotated[int, Field(ge=50, le=1500)] = 300,
+    ) -> dict[str, object]:
+        """Overview of a whole project folder (what it is, how it's organised, how to run it, its state) from its
+        README, config files and entry points, read by the local model. Use instead of opening its files one by
+        one."""
+        root, material = guard(project_material, files, path, budget_chars())
+        ask = question or ("What is this project, how is it organised, how do you run it, and what state is it "
+                           "in? Mention the main files by name.")
+        out = guard(summarize, model, material, question=ask, max_words=max_words, label="project")
+        out = {"project": str(root), **out}
+        out["savings"] = savings.record("summarize_project", out["tokens"]["source_estimate"],
+                                        out["tokens"]["summary_estimate"])
+        return out
+
+    @mcp.tool(annotations=ro)
+    def summarize_changes(
+        path: Annotated[str, Field(description="Full path to a git project folder")],
+        commits: Annotated[int, Field(ge=1, le=100, description="How many recent commits to look at")] = 10,
+        question: Annotated[str | None, Field(description="What you want to know. Empty for a summary")] = None,
+        max_words: Annotated[int, Field(ge=50, le=1500)] = 250,
+    ) -> dict[str, object]:
+        """What changed recently in a git project: recent commits plus uncommitted changes, summarised by the
+        local model. Use instead of reading git log or diffs yourself."""
+        root, material, full_tokens = guard(git_material, files, path, commits, budget_chars())
+        ask = question or ("Summarise what changed: new features, fixes, anything unfinished or risky, and what "
+                           "is not committed yet.")
+        out = guard(summarize, model, material, question=ask, max_words=max_words, label="git history")
+        out = {"project": str(root), "commits_looked_at": commits, **out}
+        out["tokens"]["source_estimate"] = max(out["tokens"]["source_estimate"], full_tokens)
+        out["savings"] = savings.record("summarize_changes", out["tokens"]["source_estimate"],
+                                        out["tokens"]["summary_estimate"])
+        return out
+
+    # ------------------------------------------------------------ prompts (Claude's + menu)
+    @mcp.prompt(title="Save a handoff", description="Save this chat's progress so you can carry on in a new chat")
+    def handoff() -> str:
+        return ("Use save_handoff to save where this chat has got to: a clear title, a summary of what we did and "
+                "decided (under 300 words), the next steps, and the files involved. Then tell me to start a new chat "
+                "and say 'continue from my handoff'.")
+
+    @mcp.prompt(title="Continue from a handoff", description="Load your latest handoff and carry on")
+    def continue_handoff() -> str:
+        return ("Use load_handoff to load my latest handoff, then tell me in two or three lines where we got to "
+                "and what's next, and carry on from there.")
+
+    @mcp.prompt(title="Check a log", description="Find out why an app, bot or script failed")
+    def check_a_log(path: str) -> str:
+        return (f"Use check_log on {path}. Tell me what went wrong, the likely cause and how to fix it. Only read "
+                "more of the log (with read_lines) if the explanation isn't enough.")
+
+    @mcp.prompt(title="Explain a project", description="Overview of a project folder without reading every file")
+    def explain_project(path: str) -> str:
+        return (f"Use summarize_project on {path} and explain the project to me. If I ask about a specific part "
+                "afterwards, use search_files and read_lines rather than reading whole files.")
+
+    @mcp.prompt(title="Token savings", description="How much the token saver has saved")
+    def show_savings() -> str:
+        return ("Use token_savings and tell me, in a sentence or two, how much it has saved today, this week "
+                "and in total.")
 
     return mcp

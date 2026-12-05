@@ -16,7 +16,10 @@ SECRET_NAMES = [".env", ".env.*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*",
                 "*.kdbx", "credentials*", "secrets.*", ".netrc", ".git-credentials", ".pypirc", "*.keystore"]
 REDACTED = "[redacted]"
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)((?:api[_-]?key|token|secret|password|passwd|pwd|auth)[\w-]*\s*[=:]\s*)(['\"]?)([^\s'\"]{6,})"),
+    # KEY = value, where KEY contains a secret-sounding word (DISCORD_TOKEN, api-key, ...) but not as part of a
+    # longer word ("Authored-By", "tokens:")
+    re.compile(r"(?i)((?<![a-z])(?:api[_-]?key|access[_-]?key|token|secret|password|passwd|pwd|authorization)"
+               r"(?![a-z])[\w-]*\s*[=:]\s*)(['\"]?)([^\s'\"]{6,})"),
     re.compile(r"[MNO][A-Za-z\d_-]{23,25}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,}"),      # Discord bot token
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{30,}\b"),          # GitHub
     re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b"),                          # OpenAI / Anthropic keys
