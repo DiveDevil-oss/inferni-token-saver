@@ -1,1 +1,211 @@
 # Inferni Token Saver
+
+**Make your Claude usage go further: keep big files and web pages out of the chat, and let a free local model on your own PC do the heavy reading.**
+
+[![Discord](https://img.shields.io/badge/Discord-Join%20Inferni-5865F2?logo=discord&logoColor=white)](https://discord.gg/WW8snzSW68)
+[![Website](https://img.shields.io/badge/website-infernicantavit.com-ff6a00)](https://infernicantavit.com)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)
+![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+Inferni Token Saver is a free, open-source [Model Context Protocol](https://modelcontextprotocol.io) server made
+by [Inferni](https://infernicantavit.com) for hobbyists who use Claude (including the free plan) and want their
+usage to last longer.
+
+Every message you send makes Claude re-read the whole conversation, including every file and page it has
+read so far. One big log or source file can cost tens of thousands of tokens, and it keeps costing on every
+message after. Inferni Token Saver gives Claude cheaper ways to get the same answer:
+
+- **Search instead of read:** find the lines that matter in a file or a whole folder.
+- **Read a part:** just the lines needed, with line numbers.
+- **Let a free local model read it:** [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) on your PC
+  reads the big file or web page and Claude gets a short answer.
+- **Start fresh without losing your place:** save a handoff note from a long chat, load it in a new one.
+- **See what it saved:** a running tally of tokens kept out of your chats.
+
+## Real results
+
+Measured on an RTX 5060 Ti (16 GB) with `gemma4:12b` in Ollama:
+
+| Job | Claude would have read | Claude read instead | Time |
+|---|---|---|---|
+| Question about a 1,000-line Python file ("how are start/stop requests handled?") | ~12,600 tokens | ~150 | 4 s |
+| Which version and components are in a 6,300-line JavaScript library | ~53,500 tokens | ~85 | 44 s (read in 3 parts) |
+| Summary of a project README | ~2,800 tokens | ~320 | 4 s |
+| Find two function definitions in a 23-file project (`search_files`) | ~12,600 tokens | ~90 | 0.3 s |
+
+All four answers were checked against the files and were correct. The first summary after the model has
+been idle takes longer (up to a minute or so) while the model loads onto the graphics card.
+
+**When it helps:** working with logs, code, documents and web pages, or long chats you can hand off.
+**When it doesn't:** ordinary back-and-forth chat. Short files are returned whole, because a summary
+wouldn't be cheaper.
+
+---
+
+## Contents
+
+- [Tools](#tools)
+- [Install](#install)
+- [Set up a local model](#set-up-a-local-model)
+- [Add it to your AI app](#add-it-to-your-ai-app)
+- [Config file](#config-file)
+- [Tips for getting the most out of your usage](#tips-for-getting-the-most-out-of-your-usage)
+- [Safety](#safety)
+- [Development](#development)
+
+## Tools
+
+| Tool | What it does | Needs a local model? |
+|---|---|---|
+| `file_info` | Size, lines and token cost of a file or folder, with advice on how to read it | No |
+| `search_files` | Matching lines (with line numbers) from a file or a whole folder | No |
+| `read_lines` | Part of a file, up to 400 lines at a time | No |
+| `list_folder` | Files in a folder with sizes (skips `.git`, `node_modules`, venvs) | No |
+| `summarize_file` | Local model reads a file and answers a question or summarises it | Yes |
+| `summarize_url` | Local model reads a web page and answers a question or summarises it | Yes |
+| `save_handoff` / `list_handoffs` / `load_handoff` | Carry a long chat's progress into a fresh chat | No |
+| `token_savings` | Tokens saved so far, and whether the local model is ready | No |
+
+Without a local model the search, read and handoff tools still work, so it's useful on any PC.
+
+## Install
+
+You need **Python 3.11 or newer** ([python.org](https://www.python.org/downloads/); tick *"Add python.exe to
+PATH"* on Windows).
+
+```powershell
+git clone https://github.com/DiveDevil-oss/inferni-token-saver.git
+cd inferni-token-saver
+python -m venv .venv
+.venv\Scripts\pip install .
+.venv\Scripts\inferni-token-saver --check
+```
+
+`--check` shows which folders it may read and whether it found a local model. The full path to
+`inferni-token-saver.exe` (for example `C:\Users\you\inferni-token-saver\.venv\Scripts\inferni-token-saver.exe`)
+is what you give your AI app.
+
+## Set up a local model
+
+### Ollama (recommended)
+
+1. Install [Ollama](https://ollama.com/download). It runs quietly in the tray.
+2. Download a model that fits your graphics card:
+
+   | Graphics memory | Model to try | Command |
+   |---|---|---|
+   | 16 GB or more | Gemma 4 12B | `ollama pull gemma4:12b` |
+   | 8–12 GB | a 7–9B model, e.g. Qwen 3.5 9B | `ollama pull qwen3.5:9b` |
+   | No graphics card | a small model (slow, but works on the CPU) | `ollama pull gemma4:e4b` |
+
+3. Run `inferni-token-saver --check` again. It should say `"ready": true`.
+
+To keep models off your C: drive, set the `OLLAMA_MODELS` environment variable (for example
+`E:\Ollama\models`) **before** pulling, then restart Ollama.
+
+### LM Studio
+
+Download a model in [LM Studio](https://lmstudio.ai), load it, and start the server on the **Developer** tab
+(port 1234). Inferni Token Saver uses LM Studio if Ollama isn't running.
+
+## Add it to your AI app
+
+### Claude Desktop (free plan works)
+
+1. Open **Settings → Developer → Edit Config**.
+2. Add Inferni Token Saver under `mcpServers` (keep any servers already there):
+
+   ```json
+   {
+     "mcpServers": {
+       "inferni-token-saver": {
+         "command": "C:\\Users\\you\\inferni-token-saver\\.venv\\Scripts\\inferni-token-saver.exe"
+       }
+     }
+   }
+   ```
+
+3. Fully quit Claude Desktop (tray icon → Quit) and reopen it. It should appear under **+ → Plugins →
+   Connectors**.
+
+Store/MSIX installs of Claude Desktop read their config from
+`%LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json`, not `%APPDATA%\Claude\`. **Edit Config**
+opens the right file.
+
+### VS Code (Copilot Free), Gemini CLI, Cursor and others
+
+Any MCP app works: run `inferni-token-saver.exe` as a **stdio** server. For example, `.vscode/mcp.json`:
+
+```json
+{ "servers": { "inferni-token-saver": { "type": "stdio", "command": "C:\\...\\inferni-token-saver.exe" } } }
+```
+
+## Config file
+
+Everything is optional. Create an example with `inferni-token-saver --init`. It lives at
+`%APPDATA%\inferni-token-saver\config.toml` (Windows) or `~/.config/inferni-token-saver/config.toml`.
+
+```toml
+# Folders the AI may search and read. Default: your home folder.
+roots = ["C:/Users/you", "D:/projects"]
+
+# "auto" picks Ollama, then LM Studio, and the first chat model found. Or name one.
+model = "gemma4:12b"
+
+# How much text the local model reads at once, in tokens. More needs more graphics memory.
+# 32768 suits a 12-16 GB card with a 12B model; use 8192-16384 on 8 GB cards.
+context_tokens = 32768
+```
+
+| Flag | Environment variable | Does |
+|---|---|---|
+| `--root PATH` (repeatable) | `INFERNI_TS_ROOTS` (`;`-separated) | Folders the AI may read |
+| `--model NAME` | `INFERNI_TS_MODEL` | Local model to use |
+| `--config PATH` | `INFERNI_TS_CONFIG` | Use a different config file |
+| | `INFERNI_TS_DATA_DIR` | Where handoffs and the savings tally go (default `%USERPROFILE%\.inferni-token-saver`) |
+
+## Tips for getting the most out of your usage
+
+- **Start new chats often.** A long chat re-reads everything on every message. When a chat gets long, ask
+  Claude to *"save a handoff"*, then in a new chat say *"load my latest handoff"*.
+- **Ask questions, not "read this".** *"What does the error at the end of bot.log mean?"* lets Claude search or
+  summarise instead of reading the whole log.
+- **Switch off connectors you don't need** in a chat (+ → Plugins → Connectors). Every connector that's on
+  adds its tool descriptions to every message.
+- **Ask Claude for `token_savings`** now and then to see what it's saving you.
+
+## Safety
+
+- **Only the folders you allow.** Files outside `roots` can't be read or searched.
+- **Secret files are refused.** `.env`, private keys, `credentials*`, password databases and similar can't be
+  read at all, and anything that looks like a token, password, API key or webhook is replaced with
+  `[redacted]` before Claude or the local model sees it.
+- **Read-only.** The only tool that writes is `save_handoff`, and only into its own notes folder.
+- **Your own network stays private.** `summarize_url` won't fetch addresses on your own network (routers,
+  local servers) unless you set `allow_private_urls = true`.
+- **Local.** Summaries are made on your PC. Nothing is sent anywhere except the page you ask
+  `summarize_url` to fetch.
+- **Summaries can be wrong.** A local model can miss things. For anything important, have Claude check the
+  exact lines with `search_files` or `read_lines`.
+
+See [SECURITY.md](SECURITY.md) to report a problem.
+
+## Development
+
+```powershell
+python -m venv .venv
+.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\pytest
+.venv\Scripts\ruff check src tests
+```
+
+The tests use a fake local model, so they run without Ollama. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Licensed under [MIT](LICENSE).
+
+Also by Inferni: [Inferni MCP](https://github.com/DiveDevil-oss/inferni-mcp-server), which lets your AI see and
+manage the apps and bots on your PC.
+
+---
+
+Made by [Inferni](https://infernicantavit.com) · [Discord](https://discord.gg/WW8snzSW68)

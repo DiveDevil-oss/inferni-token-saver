@@ -47,7 +47,7 @@ def test_ollama_gets_the_context_size_and_thinking_is_stripped(cfg):
 
 
 def test_small_text_is_summarised_in_one_call(model, fake):
-    out = summarize(model, "short text " * 50, question="what is it?")
+    out = summarize(model, "short text " * 1000, question="what is it?")
     assert len(fake.prompts) == 1 and "what is it?" in fake.prompts[0]
     assert out["summary"] == "SHORT SUMMARY" and out["parts_read"] == 1
     assert out["tokens"]["source_estimate"] > out["tokens"]["summary_estimate"]
@@ -68,7 +68,7 @@ def test_long_text_is_read_in_parts_then_combined(root, tmp_path):
 
 
 def test_secrets_never_reach_the_local_model(model, fake):
-    summarize(model, "config: token = ghp_" + "b" * 36)
+    summarize(model, "filler " * 1000 + "config: token = ghp_" + "b" * 36)
     assert "ghp_" not in fake.prompts[0]
 
 
@@ -85,3 +85,13 @@ def test_huge_text_is_capped_and_says_so(root, tmp_path, monkeypatch):
     out = summarize(_model(cfg, fake), "word " * 20000)
     assert out["parts_read"] == 3 and "only the first" in out["note"]
     assert len(fake.prompts) == 4
+
+
+def test_short_text_comes_back_whole_without_asking_the_model(model, fake):
+    out = summarize(model, "Terminate batch job (Y/N)?\n" * 3)
+    assert out["whole_text"] and out["summary"].startswith("Terminate") and fake.prompts == []
+
+
+def test_ollama_keeps_the_model_loaded(model, fake):
+    model.chat("s", "q")
+    assert fake.bodies[0]["keep_alive"] == "15m"

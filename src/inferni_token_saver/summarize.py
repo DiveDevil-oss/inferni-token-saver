@@ -7,6 +7,7 @@ from .model import LocalModel
 CHARS_PER_TOKEN_SAFE = 3     # code and logs pack fewer characters per token than prose
 RESERVED_TOKENS = 2500       # instructions + answer
 MAX_PARTS = 24               # beyond this, only the start of the text is read (and the result says so)
+RETURN_WHOLE_BELOW = 1200    # tokens: smaller than a summary would be, so just hand it back
 
 SYSTEM = (
     "You condense text for another AI assistant that has limited room. Be accurate and specific: keep names, "
@@ -41,6 +42,12 @@ def split_parts(text: str, context_tokens: int) -> list[str]:
 def summarize(model: LocalModel, text: str, *, question: str | None = None, max_words: int = 200,
               label: str = "text") -> dict[str, object]:
     text = redact(text)
+    if estimate_tokens(text) <= RETURN_WHOLE_BELOW:
+        tokens = estimate_tokens(text)
+        return {"summary": text, "whole_text": True, "model": "none (short enough to return whole)",
+                "tokens": {"source_estimate": tokens, "summary_estimate": tokens, "saved_estimate": 0,
+                           "saved_percent": 0}, "parts_read": 0,
+                "note": "This is short, so it's returned in full: cheaper and more exact than a summary."}
     parts = split_parts(text, model.cfg.context_tokens)
     truncated = len(parts) > MAX_PARTS
     parts = parts[:MAX_PARTS]

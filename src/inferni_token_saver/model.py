@@ -11,6 +11,7 @@ from .config import Config
 
 TIMEOUT_S = 600.0          # a long file on a slow PC can take minutes
 PROBE_TIMEOUT_S = 2.0
+KEEP_ALIVE = "15m"          # keep the model on the graphics card between calls (Ollama's default is 5m)
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _SKIP = ("embed", "embedding", "rerank", "whisper", "clip")
 
@@ -101,7 +102,7 @@ class LocalModel:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         try:
             if b.kind == "ollama":
-                body = {"model": b.model, "messages": msgs, "stream": False, "think": False,
+                body = {"model": b.model, "messages": msgs, "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
                         "options": {"num_ctx": self.cfg.context_tokens, "temperature": 0.2,
                                     "num_predict": max_tokens}}
                 r = self.client.post(f"{b.url}/api/chat", json=body)

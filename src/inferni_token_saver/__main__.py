@@ -73,7 +73,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
         return 0
 
+    import logging
+
     from .server import build_server
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     log(f"{__version__} starting (reading under: {', '.join(str(r) for r in cfg.roots)})")
     build_server(cfg).run("stdio")
     return 0
