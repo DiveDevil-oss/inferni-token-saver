@@ -38,10 +38,12 @@ def score(case: dict, text: str) -> list[str]:
     return problems
 
 
-async def run(base: Path, cases: list[dict]) -> list[dict]:
+async def run(base: Path, cases: list[dict], context: int | None = None) -> list[dict]:
     with tempfile.TemporaryDirectory() as data:
         cfg = load_config(None, roots=[str(base)])
         cfg.data_dir = Path(data)
+        if context:
+            cfg.context_tokens = context
         results = []
         async with Client(build_server(cfg)) as c:
             for case in cases:
@@ -77,12 +79,13 @@ def main() -> None:
     ap.add_argument("--cases", type=Path, default=HERE / "cases.json")
     ap.add_argument("--only", help="Comma-separated case ids")
     ap.add_argument("--save", type=Path, help="Write the full results here as JSON")
+    ap.add_argument("--context", type=int, help="Override context_tokens (how much the model reads at once)")
     a = ap.parse_args()
     cases = json.loads(a.cases.read_text(encoding="utf-8"))["cases"]
     if a.only:
         wanted = set(a.only.split(","))
         cases = [c for c in cases if c["id"] in wanted]
-    results = anyio.run(run, a.base.resolve(), cases)
+    results = anyio.run(run, a.base.resolve(), cases, a.context)
     passed = sum(r["ok"] for r in results)
     src = sum(r.get("source_tokens", 0) for r in results)
     read = sum(r.get("claude_reads", 0) for r in results)

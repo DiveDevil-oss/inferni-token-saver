@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -16,28 +17,56 @@ def _slug(title: str) -> str:
     return s[:50] or "handoff"
 
 
+KEEP_HANDOFFS = 50          # older notes are removed so the folder doesn't grow forever
+UPDATE_WITHIN_DAYS = 7       # saving under the same title within this time updates the note instead
+
+
 class Handoffs:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
 
-    def save(self, title: str, summary: str, next_steps: str | None = None, files: list[str] | None = None) -> dict:
+    def save(self, title: str, summary: str, next_steps: str | None = None, files: list[str] | None = None,
+             now: float | None = None) -> dict:
+        """Save a note. Saving again under the same title (within a week) updates that note, so a long piece
+        of work keeps one up-to-date handoff instead of a pile of old ones."""
         if not title.strip() or not summary.strip():
             raise NoteError("A handoff needs a title and a summary")
+        now = now or time.time()
         self.folder.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y-%m-%d %H:%M")
-        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{_slug(title)}"
-        body = [f"# {title.strip()}", "", f"Saved {stamp}", "", "## Where we got to", "", summary.strip()]
+        slug = _slug(title)
+        existing = next((p for p in self._all() if p.stem.split("-", 2)[-1] == slug
+                         and now - p.stat().st_mtime < UPDATE_WITHIN_DAYS * 86400), None)
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
+        if existing:
+            path = existing
+            first = re.search(r"^Saved ([\d-]+ [\d:]+)", existing.read_text(encoding="utf-8"), re.M)
+            saved_line = f"Saved {first.group(1) if first else stamp}, updated {stamp}"
+        else:
+            path = self.folder / f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}-{slug}.md"
+            saved_line = f"Saved {stamp}"
+        body = [f"# {title.strip()}", "", saved_line, "", "## Where we got to", "", summary.strip()]
         if next_steps and next_steps.strip():
             body += ["", "## Next steps", "", next_steps.strip()]
         if files:
             body += ["", "## Files involved", ""] + [f"- {f}" for f in files]
-        path = self.folder / f"{name}.md"
         path.write_text("\n".join(body) + "\n", encoding="utf-8")
-        return {"saved": name, "file": str(path),
-                "tip": "Start a new chat and say: load my handoff " + repr(title.strip())}
+        os.utime(path, (now, now))
+        self._prune()
+        return {"saved": path.stem, "updated": existing is not None, "file": str(path),
+                "tip": "Start a new chat and say: continue from my handoff " + repr(title.strip())}
+
+    def _prune(self) -> None:
+        for old in self._all()[KEEP_HANDOFFS:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
 
     def _all(self) -> list[Path]:
-        return sorted(self.folder.glob("*.md"), reverse=True) if self.folder.is_dir() else []
+        """Newest (most recently saved or updated) first."""
+        if not self.folder.is_dir():
+            return []
+        return sorted(self.folder.glob("*.md"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
     def list(self, limit: int = 20) -> list[dict]:
         out = []
@@ -62,6 +91,44 @@ class Handoffs:
                 raise NoteError(f"No handoff matches {name!r}. Use list_handoffs to see them.")
             p = matches[0]
         return {"name": p.stem, "handoff": p.read_text(encoding="utf-8")}
+
+
+class Activity:
+    """How busy this session has been since the last handoff, to remind Claude to save one.
+
+    The server can't see the chat itself, so this counts tool calls and the tokens they returned. A pause of
+    more than IDLE_RESET_S usually means a new chat, so the count starts again.
+    """
+
+    IDLE_RESET_S = 30 * 60
+
+    def __init__(self, after_calls: int = 25, after_tokens: int = 30_000) -> None:
+        self.after_calls = after_calls
+        self.after_tokens = after_tokens
+        self.reset()
+
+    def reset(self) -> None:
+        self.calls = 0
+        self.tokens = 0
+        self.reminders = 0
+        self.last = 0.0
+
+    def note(self, tokens: int, now: float | None = None) -> str | None:
+        """Count one tool call. Returns a reminder when a handoff is due (then again at twice the amount)."""
+        now = now or time.time()
+        if self.last and now - self.last > self.IDLE_RESET_S:
+            self.reset()
+        self.last = now
+        self.calls += 1
+        self.tokens += max(0, tokens)
+        level = self.reminders + 1
+        if self.calls >= self.after_calls * level or self.tokens >= self.after_tokens * level:
+            self.reminders += 1
+            return (f"This chat has used these tools a lot ({self.calls} calls, about {self.tokens:,} tokens of "
+                    "results since the last handoff). Save a handoff now with save_handoff (reuse the same title "
+                    "to update an earlier one), tell the user in one line, and suggest they continue in a fresh "
+                    "chat, which is much cheaper than a long one.")
+        return None
 
 
 class Savings:

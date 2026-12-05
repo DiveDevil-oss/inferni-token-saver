@@ -104,6 +104,24 @@ wouldn't be cheaper.
 
 Without a local model the search, read, log and handoff tools still work, so it's useful on any PC.
 
+### Automatic handoffs
+
+Long chats are the biggest hidden cost: every message re-reads the whole conversation. Inferni Token Saver
+asks Claude to keep a handoff note up to date by itself, so starting a fresh chat never loses your place:
+
+- Claude saves a handoff **without being asked** when a piece of work is finished or the chat has grown long,
+  and tells you in one line.
+- Saving again under the same title **updates the same note**, so each piece of work has one current handoff
+  instead of a pile of old ones. The newest 50 notes are kept.
+- Claude can't see how long a chat is from inside a tool, so the token saver counts instead: after 25 tool calls
+  or about 30,000 tokens of results since the last handoff, results include a reminder (`handoff_due`). A
+  pause of over 30 minutes starts the count again, since that's usually a new chat.
+- In a new chat, say *"continue from my handoff"*, or just carry on with the same work and Claude offers to
+  load the matching note.
+
+Switch it off with `auto_handoff = false`, or change when reminders come with `handoff_after_calls` and
+`handoff_after_tokens` in the config file.
+
 ### Shortcuts in Claude's + menu
 
 Inferni Token Saver adds ready-made prompts to Claude Desktop's **+** menu, so common jobs are one click:
@@ -167,6 +185,13 @@ is what you give your AI app.
 To keep models off your C: drive, set the `OLLAMA_MODELS` environment variable (for example
 `E:\Ollama\models`) **before** pulling, then restart Ollama.
 
+**Tuning:** on an RTX 5060 Ti (16 GB) with Ollama 0.40 and `gemma4:12b`, Ollama's own defaults were the
+fastest. Flash attention (`OLLAMA_FLASH_ATTENTION=1`) and a compressed cache (`OLLAMA_KV_CACHE_TYPE=q8_0`)
+saved up to 0.9 GB of graphics memory but read and wrote 10–25% slower. A bigger `context_tokens` (65536)
+gave the same 20/20 on the test set but took 40% longer, because more text is read per question. So keep
+the defaults and `context_tokens = 32768` unless your card is short of memory, in which case the compressed
+cache is the setting to try first.
+
 ### LM Studio
 
 Download a model in [LM Studio](https://lmstudio.ai), load it, and start the server on the **Developer** tab
@@ -225,6 +250,11 @@ return_whole_below = 3000   # tokens: smaller texts come back whole
 max_share = 0.15            # a result costs at most this share of reading the whole text...
 max_result_tokens = 1500    # ...and never more than this
 check_answers = true        # check the local model's answers before Claude sees them
+
+# Automatic handoffs (see "Automatic handoffs").
+auto_handoff = true
+handoff_after_calls = 25    # remind Claude after this many tool calls since the last handoff...
+handoff_after_tokens = 30000  # ...or this many tokens of results
 ```
 
 | Flag | Environment variable | Does |
@@ -236,8 +266,9 @@ check_answers = true        # check the local model's answers before Claude sees
 
 ## Tips for getting the most out of your usage
 
-- **Start new chats often.** A long chat re-reads everything on every message. When a chat gets long, ask
-  Claude to *"save a handoff"*, then in a new chat say *"load my latest handoff"*.
+- **Start new chats often.** A long chat re-reads everything on every message. Claude keeps a handoff note up
+  to date for you (see [Automatic handoffs](#automatic-handoffs)), so when a chat gets long, open a new one and
+  say *"continue from my handoff"*.
 - **Give Claude the file's path instead of attaching it.** An attached or pasted file goes into the chat in
   full before any tool can help; a path lets Claude search or summarise it.
 - **Ask questions, not "read this".** *"Why did my bot crash? The log is C:ots\mybotot.log"* lets

@@ -34,6 +34,12 @@ EXAMPLE_CONFIG = """\
 # Check the local model's answers against the text before Claude sees them. Costs a few seconds, not tokens.
 # check_answers = true
 
+# Automatic handoffs: Claude keeps one up-to-date handoff note per piece of work, and is reminded after this
+# many tool calls or tokens of results since the last one.
+# auto_handoff = true
+# handoff_after_calls = 25
+# handoff_after_tokens = 30000
+
 # Let summarize_url fetch addresses on your own network (routers, local servers). Off by default.
 # allow_private_urls = false
 """

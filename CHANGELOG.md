@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (2026-12-05)
+
+- **Automatic handoffs.** Claude is asked to save a handoff by itself when a piece of work is finished or the
+  chat has grown long, and to offer the matching note when a new chat picks up earlier work. Saving under the
+  same title within a week updates that note instead of adding another; the newest 50 notes are kept, and
+  "latest" means the most recently updated.
+- **Handoff reminders.** After 25 tool calls or about 30,000 tokens of results since the last handoff, results
+  include `handoff_due` (then again at twice that). A pause of over 30 minutes starts the count again.
+  Settings: `auto_handoff`, `handoff_after_calls`, `handoff_after_tokens`.
+- README: measured Ollama tuning on a 16 GB card (defaults and a 32k context are the best balance).
+- `evals/run_evals.py --context` to measure other context sizes.
+
 ## 0.3.0 (2026-12-05)
 
 Fewer wrong answers, at a fixed small cost.

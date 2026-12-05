@@ -1,6 +1,7 @@
 """The MCP server: tools that keep big files and pages out of Claude's conversation."""
 from __future__ import annotations
 
+import functools
 import json
 from pathlib import Path
 from typing import Annotated
@@ -15,7 +16,7 @@ from .config import Config
 from .files import FileError, Files, estimate_tokens
 from .grounded import Source
 from .model import LocalModel, ModelError
-from .notes import Handoffs, NoteError, Savings
+from .notes import Activity, Handoffs, NoteError, Savings
 from .scenarios import _tail, git_material, log_digest, project_material, scan_log
 from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, finish, summarize
 from .web import WebError, fetch_text
@@ -32,6 +33,13 @@ Inferni Token Saver keeps large files and web pages out of this conversation, wh
 - Results include "savings" (estimated tokens kept out of this chat). Mention them briefly when they're large.
 """
 
+AUTO_HANDOFF = """\
+- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished, when this
+  chat has gone past about 20 messages, or when a result includes "handoff_due". Reuse the same title for the
+  same work so the note is updated rather than duplicated, and say so in one short line. When a new chat picks
+  up earlier work, use list_handoffs and offer to load the matching one.
+"""
+
 PathArg = Annotated[str, Field(description="Full path to a file or folder")]
 CarefulArg = Annotated[bool | None, Field(description="More checking and more of the real lines, for debugging "
                                                     "or exact details. Empty = decide from the question")]
@@ -46,8 +54,10 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     model = model or LocalModel(cfg)
     handoffs = Handoffs(cfg.data_dir / "handoffs")
     savings = Savings(cfg.data_dir / "savings.json")
+    activity = Activity(cfg.handoff_after_calls, cfg.handoff_after_tokens)
     mcp = MCPServer(name="inferni-token-saver", title="Inferni Token Saver", version=__version__,
-                    website_url="https://github.com/DiveDevil-oss/inferni-token-saver", instructions=INSTRUCTIONS)
+                    website_url="https://github.com/DiveDevil-oss/inferni-token-saver",
+                    instructions=INSTRUCTIONS + (AUTO_HANDOFF if cfg.auto_handoff else ""))
     ro = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
     limits = Limits(return_whole_below=cfg.return_whole_below, max_share=cfg.max_share,
                     max_result_tokens=cfg.max_result_tokens, check=cfg.check_answers)
@@ -60,6 +70,18 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         except OSError as e:
             raise ToolError(f"Couldn't read it: {e}") from e
 
+    def tracked(fn):
+        """Count each result towards the handoff reminder, and add the reminder when one is due."""
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            out = fn(*args, **kwargs)
+            if cfg.auto_handoff and isinstance(out, dict):
+                due = activity.note(_out_tokens(out))
+                if due:
+                    out["handoff_due"] = due
+            return out
+        return wrapper
+
     def whole_file_tokens(path: Path) -> int:
         try:
             return estimate_tokens(path.stat().st_size)
@@ -67,12 +89,14 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
             return 0
 
     @mcp.tool(annotations=ro)
+    @tracked
     def file_info(path: PathArg) -> dict[str, object]:
         """Size, line count and estimated token cost of a file or folder. Call this before reading a file you
         haven't seen, to decide whether to read it, search it or summarise it."""
         return guard(files.info, path)
 
     @mcp.tool(annotations=ro)
+    @tracked
     def search_files(
         path: PathArg,
         query: Annotated[str, Field(description="Text to find (case-insensitive)")],
@@ -91,6 +115,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return out
 
     @mcp.tool(annotations=ro)
+    @tracked
     def read_lines(
         path: PathArg,
         start: Annotated[int, Field(ge=1, description="First line to read (1 = top)")] = 1,
@@ -102,6 +127,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return out
 
     @mcp.tool(annotations=ro)
+    @tracked
     def list_folder(
         path: PathArg,
         glob: Annotated[str, Field(description="Only files matching this, e.g. '*.md'")] = "*",
@@ -111,6 +137,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return guard(files.list_folder, path, glob, max_entries)
 
     @mcp.tool(annotations=ro)
+    @tracked
     def summarize_file(
         path: PathArg,
         question: Annotated[str | None, Field(description="What you want to know. Leave empty for a summary")] = None,
@@ -131,6 +158,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return out
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+    @tracked
     def summarize_url(
         url: Annotated[str, Field(description="Web address (http or https)")],
         question: Annotated[str | None, Field(description="What you want to know. Leave empty for a summary")] = None,
@@ -155,8 +183,11 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         files: Annotated[list[str] | None, Field(description="Files that matter for carrying on")] = None,
     ) -> dict[str, object]:
         """Save a compact note of this chat's progress so the user can continue in a new chat, which is much
-        cheaper than continuing a long one. Write the summary yourself; keep it under about 400 words."""
-        return guard(handoffs.save, title, summary, next_steps, files)
+        cheaper than continuing a long one. Write the summary yourself; keep it under about 400 words. Saving
+        again with the same title (within a week) updates that note, so keep one title per piece of work."""
+        out = guard(handoffs.save, title, summary, next_steps, files)
+        activity.reset()
+        return out
 
     @mcp.tool(annotations=ro)
     def list_handoffs() -> dict[str, object]:
@@ -188,6 +219,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return (cfg.context_tokens - RESERVED_TOKENS) * CHARS_PER_TOKEN_SAFE
 
     @mcp.tool(annotations=ro)
+    @tracked
     def check_log(
         path: PathArg,
         question: Annotated[str | None, Field(description="Anything specific to look for")] = None,
@@ -225,6 +257,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return scan
 
     @mcp.tool(annotations=ro)
+    @tracked
     def summarize_project(
         path: Annotated[str, Field(description="Full path to the project folder")],
         question: Annotated[str | None, Field(description="What you want to know. Empty for an overview")] = None,
@@ -246,6 +279,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return out
 
     @mcp.tool(annotations=ro)
+    @tracked
     def summarize_changes(
         path: Annotated[str, Field(description="Full path to a git project folder")],
         commits: Annotated[int, Field(ge=1, le=100, description="How many recent commits to look at")] = 10,

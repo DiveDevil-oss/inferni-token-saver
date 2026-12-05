@@ -26,7 +26,8 @@ ENV_ROOTS = "INFERNI_TS_ROOTS"
 ENV_MODEL = "INFERNI_TS_MODEL"
 ENV_DATA_DIR = "INFERNI_TS_DATA_DIR"
 KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir",
-         "return_whole_below", "max_share", "max_result_tokens", "check_answers"}
+         "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
+         "handoff_after_calls", "handoff_after_tokens"}
 
 
 class ConfigError(ValueError):
@@ -49,6 +50,11 @@ class Config:
     max_share: float = 0.15
     max_result_tokens: int = 1500
     check_answers: bool = True
+    # Automatic handoffs: Claude is told to save (and update) handoffs itself, and results remind it once this
+    # many tool calls or tokens of results have gone by since the last one.
+    auto_handoff: bool = True
+    handoff_after_calls: int = 25
+    handoff_after_tokens: int = 30_000
     source: Path | None = None
 
 
@@ -115,7 +121,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
             raise ConfigError("allow_private_urls must be true or false")
         cfg.allow_private_urls = data["allow_private_urls"]
     limits = {"return_whole_below": (int, 0, 1_000_000), "max_result_tokens": (int, 100, 100_000),
-              "max_share": (float, 0.01, 1.0)}
+              "max_share": (float, 0.01, 1.0), "handoff_after_calls": (int, 1, 10_000),
+              "handoff_after_tokens": (int, 1000, 10_000_000)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]
@@ -123,10 +130,11 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
             if wrong_type or not lo <= v <= hi:
                 raise ConfigError(f"{key} must be a number between {lo} and {hi}")
             setattr(cfg, key, kind(v))
-    if "check_answers" in data:
-        if not isinstance(data["check_answers"], bool):
-            raise ConfigError("check_answers must be true or false")
-        cfg.check_answers = data["check_answers"]
+    for key in ("check_answers", "auto_handoff"):
+        if key in data:
+            if not isinstance(data[key], bool):
+                raise ConfigError(f"{key} must be true or false")
+            setattr(cfg, key, data[key])
     if "data_dir" in data:
         cfg.data_dir = _path(data["data_dir"], base)
     return cfg
