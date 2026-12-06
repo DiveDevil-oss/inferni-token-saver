@@ -4,7 +4,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -134,8 +136,43 @@ class Activity:
 class Savings:
     """How many tokens the tools kept out of Claude's conversations (estimates)."""
 
+    _thread_lock = threading.Lock()   # calls in one server run in threads; several servers can share the file
+
     def __init__(self, path: Path) -> None:
         self.path = path
+
+    @contextmanager
+    def _locked(self, timeout: float = 5.0, stale: float = 10.0):
+        """Only one record() at a time, across threads and across processes (lock file). Never blocks for long."""
+        lock = self.path.with_suffix(".lock")
+        with self._thread_lock:
+            fd, deadline = None, time.monotonic() + timeout
+            try:
+                lock.parent.mkdir(parents=True, exist_ok=True)
+                while fd is None:
+                    try:
+                        fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    except FileExistsError:
+                        try:
+                            if time.time() - lock.stat().st_mtime > stale:
+                                lock.unlink()      # left behind by a crashed process
+                                continue
+                        except OSError:
+                            pass
+                        if time.monotonic() > deadline:
+                            break                  # give up waiting: better a rare lost count than a stuck tool
+                        time.sleep(0.01)
+            except OSError:
+                pass
+            try:
+                yield
+            finally:
+                if fd is not None:
+                    os.close(fd)
+                    try:
+                        lock.unlink()
+                    except OSError:
+                        pass
 
     def _read(self) -> dict:
         try:
@@ -154,22 +191,23 @@ class Savings:
 
     def record(self, tool: str, source_tokens: int, result_tokens: int, today: str | None = None) -> dict[str, int]:
         """Add one use, and return the running totals so the tool can show them."""
-        data = self._read()
-        today = today or time.strftime("%Y-%m-%d")
-        data.setdefault("since", today)
-        tool_bucket = data.setdefault("tools", {}).setdefault(tool, {})
-        day_bucket = data.setdefault("days", {}).setdefault(today, {})
-        for bucket in (tool_bucket, day_bucket):
-            b = self._bucket(bucket)
-            bucket.update(uses=b["uses"] + 1, source=b["source"] + int(source_tokens),
-                          result=b["result"] + int(result_tokens))
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-            tmp.replace(self.path)
-        except OSError:
-            pass  # the tally is nice to have, never worth failing a tool call over
+        with self._locked():
+            data = self._read()
+            today = today or time.strftime("%Y-%m-%d")
+            data.setdefault("since", today)
+            tool_bucket = data.setdefault("tools", {}).setdefault(tool, {})
+            day_bucket = data.setdefault("days", {}).setdefault(today, {})
+            for bucket in (tool_bucket, day_bucket):
+                b = self._bucket(bucket)
+                bucket.update(uses=b["uses"] + 1, source=b["source"] + int(source_tokens),
+                              result=b["result"] + int(result_tokens))
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self.path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                tmp.replace(self.path)
+            except OSError:
+                pass  # the tally is nice to have, never worth failing a tool call over
         return {"this_call": max(0, int(source_tokens) - int(result_tokens)),
                 "today": self._saved(self._bucket(data["days"][today])),
                 "all_time": sum(self._saved(self._bucket(t)) for t in data["tools"].values())}

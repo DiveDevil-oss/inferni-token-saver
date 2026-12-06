@@ -110,3 +110,29 @@ def test_bad_config_is_explained(tmp_path, body, msg):
     f.write_text(body)
     with pytest.raises(ConfigError, match=msg):
         load_config(f)
+
+
+def test_savings_concurrent_records_all_count(tmp_path):
+    import threading
+    path = tmp_path / "s.json"
+    # separate Savings objects, like separate servers sharing one file
+    def work():
+        s = Savings(path)
+        for _ in range(10):
+            s.record("search_files", 100, 10, today="2026-12-06")
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    r = Savings(path).report(today="2026-12-06")
+    assert r["today"] == {"saved": 80 * 90, "uses": 80}
+    assert not list(tmp_path.glob("*.lock"))
+
+
+def test_savings_ignores_a_stale_lock_file(tmp_path):
+    path = tmp_path / "s.json"
+    lock = path.with_suffix(".lock")
+    lock.write_text("")
+    os.utime(lock, (0, 0))      # left behind long ago by a crashed process
+    assert Savings(path).record("x", 100, 10, today="2026-12-06")["this_call"] == 90
