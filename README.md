@@ -35,8 +35,9 @@ Measured on an RTX 5060 Ti (16 GB) with `gemma4:12b` in Ollama, on version 0.7.0
 | Find two command handlers in a 33-file project (`search_files`) | ~3,200 tokens (the matching files, read whole) | ~110 | 0.1 s |
 
 The "read instead" figures include the checked answer and its cited lines (older versions of this table showed
-smaller numbers from before answers were checked). All four answers were checked against the files and were correct. The first summary after the model has
-been idle takes longer (up to a minute or so) while the model loads onto the graphics card.
+smaller numbers from before answers were checked). All four answers were checked against the files and were
+correct. The first summary after the model has been idle takes longer (up to a minute or so) while the model
+loads onto the graphics card.
 
 ### How answers are checked
 
@@ -68,8 +69,8 @@ Measured on 20 questions with known answers about real code, logs and libraries 
 | 0.3.0 (checked, with evidence) | **20 / 20** | 9,000 tokens | 98% | 275 s |
 | 0.7.0 (re-run, same 20 questions) | **20 / 20** | 9,265 tokens | 98% | 556 s |
 
-The 20 files would have cost about 320,000 tokens to read in full. The 0.7.0 run took longer, mostly from one overview
-question that took almost three minutes. In the 0.3.0 run, of 116 points the model made, 8 were set
+The 20 files would have cost about 320,000 tokens to read in full. The 0.7.0 run took longer, mostly from one
+overview question that took almost three minutes. In the 0.3.0 run, of 116 points the model made, 8 were set
 apart as unverified, including a wrong "firewall" guess that 0.2.0 passed straight to Claude.
 
 **When it helps:** working with logs, code, documents and web pages, or long chats you can hand off.
@@ -330,7 +331,7 @@ model = "gemma4:12b"
 context_tokens = 32768
 
 # The cost/saving limit (see "How answers are checked").
-return_whole_below = 3000   # tokens: smaller texts come back whole
+return_whole_below = 1500   # tokens: smaller texts come back whole
 max_share = 0.15            # a result costs at most this share of reading the whole text...
 max_result_tokens = 1500    # ...and never more than this
 check_answers = true        # check the local model's answers before Claude sees them
@@ -339,6 +340,14 @@ check_answers = true        # check the local model's answers before Claude sees
 auto_handoff = true
 handoff_after_calls = 25    # remind Claude after this many tool calls since the last handoff...
 handoff_after_tokens = 30000  # ...or this many tokens of results
+
+# Read guard (see "Read guard (Claude Code)").
+read_guard = true
+read_guard_lines = 200      # turn down reading a file whole when it has more lines than this
+page_text_max_chars = 8000  # turn down page text with no limit or over this many characters
+
+# summarize_url refuses addresses on your own network unless you set this.
+allow_private_urls = false
 ```
 
 | Flag | Environment variable | Does |
@@ -367,7 +376,8 @@ handoff_after_tokens = 30000  # ...or this many tokens of results
 - **Secret files are refused.** `.env`, private keys, `credentials*`, password databases and similar can't be
   read at all, and anything that looks like a token, password, API key or webhook is replaced with
   `[redacted]` before Claude or the local model sees it.
-- **Read-only.** The only tool that writes is `save_handoff`, and only into its own notes folder.
+- **Read-only.** The tools never change your files. The only things written are handoff notes (`save_handoff`)
+  and the savings tally, both in the data folder (`INFERNI_TS_DATA_DIR`).
 - **Your own network stays private.** `summarize_url` won't fetch addresses on your own network (routers,
   local servers) unless you set `allow_private_urls = true`.
 - **Local.** Summaries are made on your PC. Nothing is sent anywhere except the page you ask
