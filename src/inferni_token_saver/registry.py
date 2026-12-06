@@ -196,6 +196,8 @@ class Registry:
         out = ["# Projects", "",
                f"_Project memory, kept by Inferni Token Saver. Updated {data.get('updated', _now())}. "
                "Facts refresh automatically after edits; status/notes/next are set with `update_project`._", ""]
+        if data.get("rules"):
+            out += ["## Rules", *[f"- {r}" for r in data["rules"]], ""]
         for name, e in sorted(data["projects"].items(), key=lambda kv: kv[0].lower()):
             flag = " (folder missing)" if e.get("missing") else ""
             out.append(f"## {name} - {e.get('status', 'active')}{flag}")
