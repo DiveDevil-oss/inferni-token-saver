@@ -28,6 +28,17 @@ _SECRET_PATTERNS = [
 ]
 
 
+
+def expand_braces(glob: str) -> list[str]:
+    """'*.{js,ts}' -> ['*.js', '*.ts'] (fnmatch has no braces). Nested braces work too."""
+    m = re.search(r"\{([^{}]*)\}", glob)
+    if not m:
+        return [glob]
+    out: list[str] = []
+    for part in m.group(1).split(","):
+        out += expand_braces(glob[:m.start()] + part + glob[m.end():])
+    return list(dict.fromkeys(out))  # nested braces can repeat a pattern
+
 class FileError(ValueError):
     pass
 
@@ -141,10 +152,12 @@ class Files:
     # ---------------------------------------------------------------- searching
     def _walk(self, folder: Path, glob: str, limit: int) -> Iterator[Path]:
         n = 0
+        pats = [p.lower().removeprefix("**/") for p in expand_braces(glob)]
         for dirpath, dirnames, filenames in os.walk(folder):
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
             for name in sorted(filenames):
-                if fnmatch.fnmatch(name.lower(), glob.lower()):
+                rel = (Path(dirpath) / name).relative_to(folder).as_posix().lower()
+                if any(fnmatch.fnmatch(rel if "/" in p else name.lower(), p) for p in pats):
                     p = Path(dirpath) / name
                     if not is_secret_file(p):
                         yield p

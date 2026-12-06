@@ -39,8 +39,63 @@ def context_used(transcript: Path) -> int | None:
     return None
 
 
-def context_reminder(hook_input: dict, window: int, percent: int) -> dict | None:
-    """The hook's answer: extra context for Claude once the chat is at least `percent` full, else None."""
+def chat_cost(transcript: Path) -> tuple[int, int] | None:
+    """(replies, tokens processed) for the whole chat: every reply re-reads its context, so this is the sum of
+    each reply's context. Streams the file and only parses lines with usage, so big transcripts stay cheap."""
+    seen: dict[str, int] = {}
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"usage"' not in line or '"assistant"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("type") != "assistant" or entry.get("isSidechain"):
+                    continue
+                msg = entry.get("message") or {}
+                usage = msg.get("usage") or {}
+                key = msg.get("id") or entry.get("uuid") or str(len(seen))
+                seen[key] = sum(int(usage.get(k) or 0) for k in
+                                ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    except OSError:
+        return None
+    return len(seen), sum(seen.values())
+
+
+def _cost_note(path: Path, budget: int, state_dir: Path | None) -> str | None:
+    """Once per `budget` tokens processed: suggest a fresh chat after the current piece of work."""
+    if budget <= 0:
+        return None
+    cost = chat_cost(path)
+    if not cost or cost[1] < budget:
+        return None
+    replies, processed = cost
+    step = processed // budget
+    if state_dir is not None:
+        state = state_dir / f"cost-{path.stem}.json"
+        try:
+            last = json.loads(state.read_text(encoding="utf-8")).get("step", 0)
+        except (OSError, ValueError):
+            last = 0
+        if step <= last:
+            return None
+        try:
+            state_dir.mkdir(parents=True, exist_ok=True)
+            state.write_text(json.dumps({"step": step}), encoding="utf-8")
+        except OSError:
+            pass
+    return (f"Inferni Token Saver: this chat has processed about {processed / 1e6:.1f}M tokens over {replies} "
+            "replies. Every reply re-reads the whole chat, so a long chat costs far more than its size suggests. "
+            "Finish the current piece of work, save a handoff with save_handoff (reuse the same title), then "
+            "suggest in one line that the user continues in a fresh chat with load_handoff.")
+
+
+def context_reminder(hook_input: dict, window: int, percent: int, budget: int = 0,
+                     state_dir: Path | None = None) -> dict | None:
+    """The hook's answer: extra context for Claude once the chat is at least `percent` full, or each time it has
+    processed another `budget` tokens in total; else None."""
     path = hook_input.get("transcript_path")
     if not path:
         return None
@@ -49,7 +104,8 @@ def context_reminder(hook_input: dict, window: int, percent: int) -> dict | None
         return None
     share = round(100 * used / window)
     if share < percent:
-        return None
+        note = _cost_note(Path(path), budget, state_dir)
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}} if note else None
     note = (f"Inferni Token Saver: this chat's context is about {share}% full ({used:,} of {window:,} tokens). "
             "Save a handoff now with save_handoff (reuse the same title to update an earlier one), then, after "
             "answering, suggest in one line that the user continues in a fresh chat with load_handoff.")

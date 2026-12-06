@@ -28,7 +28,8 @@ ENV_DATA_DIR = "INFERNI_TS_DATA_DIR"
 KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir",
          "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
          "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
-         "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder"}
+         "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
+         "new_chat_after_tokens"}
 
 
 class ConfigError(ValueError):
@@ -59,6 +60,9 @@ class Config:
     # New-chat reminder (Claude Code hook): suggest a fresh chat only once the context is this full.
     context_window: int = 200_000
     new_chat_at_percent: int = 85
+    # Claude Code hook: also suggest a fresh chat each time the chat has processed this many tokens in total
+    # (every reply re-reads the whole chat, so long chats cost far more than their size suggests). 0 = off.
+    new_chat_after_tokens: int = 10_000_000
     # For apps without hooks (Claude Desktop): a rough new-chat reminder counted from tool results. Skipped in
     # Claude Code, where the hook knows the real figure.
     approx_context_reminder: bool = True
@@ -136,6 +140,7 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
               "max_share": (float, 0.01, 1.0), "handoff_after_calls": (int, 1, 10_000),
               "handoff_after_tokens": (int, 1000, 10_000_000),
               "context_window": (int, 10_000, 10_000_000), "new_chat_at_percent": (int, 1, 100),
+              "new_chat_after_tokens": (int, 0, 10_000_000_000),
               "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:

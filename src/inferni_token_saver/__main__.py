@@ -44,6 +44,9 @@ EXAMPLE_CONFIG = """\
 # the context is this full. Set context_window to your model's context size (1000000 for 1M-context models).
 # context_window = 200000
 # new_chat_at_percent = 85
+# Also suggest a fresh chat each time the chat has processed this many tokens in total (0 = off). Long chats
+# cost the most because every reply re-reads everything, even when the context is far from full.
+# new_chat_after_tokens = 10000000
 
 # Claude Desktop has no hooks, so the server estimates how full the chat is from its own tool results and
 # reminds Claude at new_chat_at_percent. Rough, and skipped in Claude Code (the hook knows the real figure).
@@ -117,7 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         # A hook must never block the user's message: any problem means no reminder.
         try:
             from .context import context_reminder
-            out = context_reminder(json.load(sys.stdin), cfg.context_window, cfg.new_chat_at_percent)
+            out = context_reminder(json.load(sys.stdin), cfg.context_window, cfg.new_chat_at_percent,
+                                   cfg.new_chat_after_tokens, cfg.data_dir / "context")
             if out:
                 print(json.dumps(out))
         except Exception as e:  # noqa: BLE001

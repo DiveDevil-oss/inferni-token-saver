@@ -27,7 +27,8 @@ Inferni Token Saver keeps big files and pages out of the chat.
 - Unseen file: file_info first. Find things with search_files, then read_lines. Big file or page: summarize_file /
   summarize_url with a question; read it whole only if every line is needed.
 - check_log: why an app failed. summarize_project: what a project is. summarize_changes: what changed (git).
-- Suggest a fresh chat (load_handoff) only when told the context is 85%+ full, or when asked.
+- Suggest a fresh chat (load_handoff) only when told the context is 85%+ full, when told the chat has
+  processed a lot of tokens (after the current piece of work), or when asked.
 - Results include "savings" (estimated tokens kept out of the chat); mention large ones briefly.
 """
 
