@@ -25,16 +25,17 @@ message after. Inferni Token Saver gives Claude cheaper ways to get the same ans
 
 ## Real results
 
-Measured on an RTX 5060 Ti (16 GB) with `gemma4:12b` in Ollama:
+Measured on an RTX 5060 Ti (16 GB) with `gemma4:12b` in Ollama, on version 0.7.0:
 
 | Job | Claude would have read | Claude read instead | Time |
 |---|---|---|---|
-| Question about a 1,000-line Python file ("how are start/stop requests handled?") | ~12,600 tokens | ~150 | 4 s |
-| Which version and components are in a 6,300-line JavaScript library | ~53,500 tokens | ~85 | 44 s (read in 3 parts) |
-| Summary of a project README | ~2,800 tokens | ~320 | 4 s |
-| Find two function definitions in a 23-file project (`search_files`) | ~12,600 tokens | ~90 | 0.3 s |
+| Question about a 1,000-line Python file ("how are start/stop requests handled?") | ~12,600 tokens | ~340 | 26 s |
+| Which version and components are in a 6,300-line JavaScript library | ~53,600 tokens | ~300 | 36 s (read in 3 parts) |
+| Overview of a project (README and config files) | ~3,700 tokens | ~680 | 23 s |
+| Find two command handlers in a 33-file project (`search_files`) | ~3,200 tokens (the matching files, read whole) | ~110 | 0.1 s |
 
-All four answers were checked against the files and were correct. The first summary after the model has
+The "read instead" figures include the checked answer and its cited lines (older versions of this table showed
+smaller numbers from before answers were checked). All four answers were checked against the files and were correct. The first summary after the model has
 been idle takes longer (up to a minute or so) while the model loads onto the graphics card.
 
 ### How answers are checked
@@ -65,8 +66,10 @@ Measured on 20 questions with known answers about real code, logs and libraries 
 |---|---|---|---|---|
 | 0.2.0 (summaries unchecked) | 18 / 20 | 5,400 tokens | 99% | 258 s |
 | 0.3.0 (checked, with evidence) | **20 / 20** | 9,000 tokens | 98% | 275 s |
+| 0.7.0 (re-run, same 20 questions) | **20 / 20** | 9,265 tokens | 98% | 556 s |
 
-The 20 files would have cost about 320,000 tokens to read in full. Of 116 points the model made, 8 were set
+The 20 files would have cost about 320,000 tokens to read in full. The 0.7.0 run took longer, mostly from one overview
+question that took almost three minutes. In the 0.3.0 run, of 116 points the model made, 8 were set
 apart as unverified, including a wrong "firewall" guess that 0.2.0 passed straight to Claude.
 
 **When it helps:** working with logs, code, documents and web pages, or long chats you can hand off.
