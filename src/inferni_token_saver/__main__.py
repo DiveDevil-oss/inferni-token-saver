@@ -47,6 +47,12 @@ EXAMPLE_CONFIG = """\
 
 # Let summarize_url fetch addresses on your own network (routers, local servers). Off by default.
 # allow_private_urls = false
+
+# Read guard for Claude Code (see README, "Read guard"): turns down reading a file over read_guard_lines lines
+# whole, re-reading a file that hasn't changed, and page text over page_text_max_chars. Repeating a call gets it.
+# read_guard = true
+# read_guard_lines = 200
+# page_text_max_chars = 8000
 """
 
 
@@ -79,6 +85,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--savings", action="store_true", help="show how many tokens have been saved, then exit")
     ap.add_argument("--context-hook", action="store_true",
                     help="Claude Code UserPromptSubmit hook: remind Claude when the chat's context is nearly full")
+    ap.add_argument("--read-guard", action="store_true",
+                    help="Claude Code PreToolUse hook: turn down reading big files or pages whole")
+    ap.add_argument("--usage", nargs="?", const="latest", metavar="TRANSCRIPT",
+                    help="show where a Claude Code chat's tokens went (default: the latest chat), then exit")
     ap.add_argument("--version", action="version", version=f"inferni-token-saver {__version__}")
     args = ap.parse_args(argv)
 
@@ -96,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config, roots=args.root, model=args.model)
     except ConfigError as e:
         log(str(e))
-        return 0 if args.context_hook else 2  # exit code 2 from a hook would block the user's message
+        # Exit code 2 from a hook would block the user's message or the tool call
+        return 0 if (args.context_hook or args.read_guard) else 2
 
     if args.context_hook:
         # A hook must never block the user's message: any problem means no reminder.
@@ -107,6 +118,28 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(out))
         except Exception as e:  # noqa: BLE001
             log(f"context hook: {e}")
+        return 0
+
+    if args.read_guard:
+        # Like the context hook: a problem in the guard lets the tool call through.
+        try:
+            if cfg.read_guard:
+                from .guard import read_guard
+                out = read_guard(json.load(sys.stdin), cfg.data_dir / "guard", cfg.read_guard_lines,
+                                 cfg.page_text_max_chars)
+                if out:
+                    print(json.dumps(out))
+        except Exception as e:  # noqa: BLE001
+            log(f"read guard: {e}")
+        return 0
+
+    if args.usage:
+        from .usage import format_usage, latest_transcript, session_usage
+        path = latest_transcript() if args.usage == "latest" else Path(args.usage)
+        if not path or not path.is_file():
+            print("No Claude Code chat transcript found.")
+            return 1
+        print(format_usage(session_usage(path, cfg.data_dir / "guard")))
         return 0
 
     if args.savings:

@@ -27,7 +27,8 @@ ENV_MODEL = "INFERNI_TS_MODEL"
 ENV_DATA_DIR = "INFERNI_TS_DATA_DIR"
 KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir",
          "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
-         "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent"}
+         "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
+         "read_guard", "read_guard_lines", "page_text_max_chars"}
 
 
 class ConfigError(ValueError):
@@ -58,6 +59,11 @@ class Config:
     # New-chat reminder (Claude Code hook): suggest a fresh chat only once the context is this full.
     context_window: int = 200_000
     new_chat_at_percent: int = 85
+    # Read guard (Claude Code hook): turn down whole reads of files over this many lines, re-reads of unchanged
+    # files, and page text over this many characters. Claude can repeat a call to get it anyway.
+    read_guard: bool = True
+    read_guard_lines: int = 200
+    page_text_max_chars: int = 8000
     source: Path | None = None
 
 
@@ -126,7 +132,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
     limits = {"return_whole_below": (int, 0, 1_000_000), "max_result_tokens": (int, 100, 100_000),
               "max_share": (float, 0.01, 1.0), "handoff_after_calls": (int, 1, 10_000),
               "handoff_after_tokens": (int, 1000, 10_000_000),
-              "context_window": (int, 10_000, 10_000_000), "new_chat_at_percent": (int, 1, 100)}
+              "context_window": (int, 10_000, 10_000_000), "new_chat_at_percent": (int, 1, 100),
+              "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]
@@ -134,7 +141,7 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
             if wrong_type or not lo <= v <= hi:
                 raise ConfigError(f"{key} must be a number between {lo} and {hi}")
             setattr(cfg, key, kind(v))
-    for key in ("check_answers", "auto_handoff"):
+    for key in ("check_answers", "auto_handoff", "read_guard"):
         if key in data:
             if not isinstance(data[key], bool):
                 raise ConfigError(f"{key} must be true or false")

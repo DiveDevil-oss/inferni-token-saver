@@ -146,6 +146,43 @@ Settings: `context_window` (default 200000; use 1000000 for 1M-context models) a
 (default 85). The hook never blocks a message: if anything goes wrong it just stays quiet.
 Claude Desktop's chat tab has no hooks, so there Claude only suggests a new chat when you ask.
 
+### Read guard (Claude Code)
+
+The tools only save tokens when Claude uses them, and a busy Claude reaches for its own Read out of habit. The read
+guard is a Claude Code hook that makes the cheap way the default. Before Read, a plain `cat`/`Get-Content` of one
+file, or a browser's page text, it turns down:
+
+- **a big file read whole** (over `read_guard_lines`, default 200 lines): Claude is told to search it, read a
+  range with offset/limit, or summarize it;
+- **a file read again** in the same chat although it hasn't changed: it is already in the context;
+- **page text with no limit** or over `page_text_max_chars` (default 8000): use find, read_page or a limit.
+
+It is a nudge, not a wall: when Claude repeats a call the guard turned down, it goes through (for when it really
+needs the whole file, or the chat was summarized). Ranged reads, images, PDFs and anything else pass untouched,
+and any problem in the guard lets the call through. Turn it off with `read_guard = false`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Read|Bash|PowerShell|mcp__claude-in-chrome__get_page_text|mcp__Claude_Browser__get_page_text",
+        "hooks": [ { "type": "command", "command": "inferni-token-saver --read-guard", "timeout": 10 } ] }
+    ]
+  }
+}
+```
+
+### Where a whole chat's tokens went
+
+`inferni-token-saver --usage` (or `--usage <transcript.jsonl>`) reads the latest Claude Code chat and shows the
+tokens processed across all replies, the average and peak context, which tools filled it (Read, Bash,
+screenshots, page text...) and how many calls the read guard turned down. The savings summary only counts this
+tool's own calls; this shows the whole chat, which is what your plan limits count.
+
+The biggest lever is usually the context, not any single file: every reply re-reads everything before it, so a
+chat that averages 200k tokens of context costs about three times one that averages 70k. Start a fresh chat
+(with a handoff) for each new piece of work.
+
 ### Shortcuts in Claude's + menu
 
 Inferni Token Saver adds ready-made prompts to Claude Desktop's **+** menu, so common jobs are one click:

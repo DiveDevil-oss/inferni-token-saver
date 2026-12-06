@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2026-12-06)
+
+- **Read guard.** A Claude Code PreToolUse hook, `inferni-token-saver --read-guard`, turns down reading a big
+  file whole (`read_guard_lines`, default 200), re-reading an unchanged file in the same chat, and page text with
+  no limit or over `page_text_max_chars` (default 8000). Repeating a call gets it anyway; any guard problem lets
+  the call through. `read_guard = false` turns it off.
+- **Whole-chat usage report.** `inferni-token-saver --usage [transcript]` shows tokens processed across a whole
+  Claude Code chat, the average and peak context, which tools filled it, and what the read guard turned down.
+
 ## 0.5.0 (2026-12-06)
 
 - **New chat only at 85% context.** Claude no longer suggests a fresh chat because a chat is long or a task is
