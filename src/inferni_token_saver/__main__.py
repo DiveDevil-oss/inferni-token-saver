@@ -94,6 +94,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="Claude Code UserPromptSubmit hook: remind Claude when the chat's context is nearly full")
     ap.add_argument("--read-guard", action="store_true",
                     help="Claude Code PreToolUse hook: turn down reading big files or pages whole")
+    ap.add_argument("--project-hook", action="store_true",
+                    help="Claude Code PostToolUse hook (Edit|Write): record the edit in PROJECTS.md")
+    ap.add_argument("--session-hook", action="store_true",
+                    help="Claude Code SessionStart hook: give Claude the project memory at the start of a chat")
+    ap.add_argument("--scan-projects", action="store_true", help="rescan the workspace and rewrite PROJECTS.md, then exit")
     ap.add_argument("--usage", nargs="?", const="latest", metavar="TRANSCRIPT",
                     help="show where a Claude Code chat's tokens went (default: the latest chat), then exit")
     ap.add_argument("--version", action="version", version=f"inferni-token-saver {__version__}")
@@ -114,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         log(str(e))
         # Exit code 2 from a hook would block the user's message or the tool call
-        return 0 if (args.context_hook or args.read_guard) else 2
+        return 0 if (args.context_hook or args.read_guard or args.project_hook or args.session_hook) else 2
 
     if args.context_hook:
         # A hook must never block the user's message: any problem means no reminder.
@@ -139,6 +144,30 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps(out))
         except Exception as e:  # noqa: BLE001
             log(f"read guard: {e}")
+        return 0
+
+    if args.project_hook or args.session_hook:
+        # Hooks never block: any problem means nothing is recorded or added.
+        try:
+            from .registry import Registry, session_context, touched_path
+            if cfg.workspace:
+                reg = Registry(cfg.workspace)
+                if args.project_hook:
+                    path = touched_path(json.load(sys.stdin))
+                    if path:
+                        reg.touch(path)
+                else:
+                    print(json.dumps(session_context(reg)))
+        except Exception as e:  # noqa: BLE001
+            log(f"project hook: {e}")
+        return 0
+
+    if args.scan_projects:
+        from .registry import Registry
+        if not cfg.workspace:
+            print("Set workspace = \"C:/path/to/projects\" in the config first.")
+            return 1
+        print(Registry(cfg.workspace).scan() and f"Wrote {cfg.workspace / 'PROJECTS.md'}")
         return 0
 
     if args.usage:

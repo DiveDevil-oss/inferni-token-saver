@@ -29,7 +29,7 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
          "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
-         "new_chat_after_tokens"}
+         "new_chat_after_tokens", "workspace"}
 
 
 class ConfigError(ValueError):
@@ -71,6 +71,8 @@ class Config:
     read_guard: bool = True
     read_guard_lines: int = 200
     page_text_max_chars: int = 8000
+    # Project memory: a folder whose subfolders are your projects. PROJECTS.md is kept up to date there. None = off.
+    workspace: Path | None = None
     source: Path | None = None
 
 
@@ -154,6 +156,10 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
             if not isinstance(data[key], bool):
                 raise ConfigError(f"{key} must be true or false")
             setattr(cfg, key, data[key])
+    if "workspace" in data:
+        if not isinstance(data["workspace"], str) or not data["workspace"].strip():
+            raise ConfigError("workspace must be a folder path")
+        cfg.workspace = _path(data["workspace"], base)
     if "data_dir" in data:
         cfg.data_dir = _path(data["data_dir"], base)
     return cfg

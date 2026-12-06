@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Project memory.** Set `workspace` in the config and the server keeps a `PROJECTS.md` there listing every
+  project with its description, git state, recent edits, status, current state and next steps. New tools
+  `project_memory` and `update_project`; hooks `--project-hook` (PostToolUse) and `--session-hook` (SessionStart)
+  keep it fresh and load it into new chats; `--scan-projects` rebuilds it.
+
 ## 0.8.0 (2026-12-06)
 
 - **Claude Desktop chats.** Without hooks, the server now estimates how full a chat is from its own tool results

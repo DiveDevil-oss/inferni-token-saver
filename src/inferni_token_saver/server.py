@@ -17,6 +17,7 @@ from .config import Config
 from .files import FileError, Files, estimate_tokens
 from .grounded import Source
 from .model import LocalModel, ModelError
+from .registry import Registry, RegistryError
 from .notes import Activity, Handoffs, NoteError, Savings
 from .scenarios import _tail, git_material, log_digest, project_material, scan_log
 from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, finish, summarize
@@ -29,6 +30,8 @@ Inferni Token Saver keeps big files and pages out of the chat.
 - check_log: why an app failed. summarize_project: what a project is. summarize_changes: what changed (git).
 - Suggest a fresh chat (load_handoff) only when told the context is 85%+ full, when told the chat has
   processed a lot of tokens (after the current piece of work), or when asked.
+- project_memory: list of all projects and their state (PROJECTS.md). Read it when starting work; after finishing
+  a piece of work on a project, call update_project (status, current state, next steps).
 - Results include "savings" (estimated tokens kept out of the chat); mention large ones briefly.
 """
 
@@ -94,7 +97,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     def guard(fn, *args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except (FileError, ModelError, WebError, NoteError) as e:
+        except (FileError, ModelError, WebError, NoteError, RegistryError) as e:
             raise ToolError(str(e)) from e
         except OSError as e:
             raise ToolError(f"Couldn't read it: {e}") from e
@@ -334,6 +337,27 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
                                         out["tokens"]["summary_estimate"],
                                         key=_key(root, [], out["tokens"]["source_estimate"]))
         return out
+
+    # ------------------------------------------------------------ project memory
+    if cfg.workspace:
+        registry = Registry(cfg.workspace)
+
+        @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+        def project_memory(
+            refresh: Annotated[bool, Field(description="Rescan folders and git first")] = False,
+        ) -> dict[str, object]:
+            """All projects in the workspace with their status, state, next steps and recent edits (PROJECTS.md)."""
+            return {"workspace": str(cfg.workspace), "projects_md": guard(registry.read, refresh)}
+
+        @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+        def update_project(
+            name: Annotated[str, Field(description="Project folder name")],
+            status: Annotated[str | None, Field(description="active, paused, done, idea or broken")] = None,
+            note: Annotated[str | None, Field(description="Current state in 1-3 sentences")] = None,
+            next_steps: Annotated[str | None, Field(description="What to do next")] = None,
+        ) -> dict[str, object]:
+            """Record a project's status, current state and next steps in PROJECTS.md. Call after finishing work."""
+            return guard(registry.update, name, status, note, next_steps)
 
     # ------------------------------------------------------------ prompts (Claude's + menu)
     @mcp.prompt(title="Save a handoff", description="Save this chat's progress so you can carry on in a new chat")

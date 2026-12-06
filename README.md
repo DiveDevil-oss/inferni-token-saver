@@ -461,3 +461,11 @@ manage the apps and bots on your PC.
 ---
 
 Made by [Inferni](https://infernicantavit.com) · [Discord](https://discord.gg/WW8snzSW68)
+
+## Project memory
+
+Set `workspace = "C:/path/to/projects"` in the config. The token saver then keeps a `PROJECTS.md` there: every
+project folder with its description, git state, last change, recently edited files, and the status, current state
+and next steps Claude records with `update_project`. `project_memory` reads it; `--scan-projects` rebuilds it.
+Claude Code hooks keep it fresh: `--project-hook` (PostToolUse on `Edit|Write|NotebookEdit`) records each edit,
+and `--session-hook` (SessionStart) hands the file to Claude when a chat begins.
