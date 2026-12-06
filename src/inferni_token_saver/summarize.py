@@ -37,7 +37,7 @@ DEBUG_WORDS = re.compile(r"(?i)\b(error|errors|fail\w*|crash\w*|bug|broken|excep
 @dataclass
 class Limits:
     """How much of the saving may be spent on proof, and when not to summarise at all."""
-    return_whole_below: int = 3000    # tokens: smaller texts come back whole (exact, and cheap enough)
+    return_whole_below: int = 1500    # tokens: smaller texts come back whole (exact, and cheap enough)
     max_share: float = 0.15           # the result may cost at most this share of reading the whole text...
     max_result_tokens: int = 1500     # ...and never more than this
     careful_share: float = 0.25       # for debugging and exact questions

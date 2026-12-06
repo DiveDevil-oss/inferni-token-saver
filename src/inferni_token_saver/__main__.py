@@ -27,7 +27,7 @@ EXAMPLE_CONFIG = """\
 # The cost/saving limit. Texts under return_whole_below tokens come back whole (exact; a summary isn't worth
 # the risk). Bigger ones come back as a checked answer plus the real lines behind it, costing at most
 # max_share of reading the whole text and never more than max_result_tokens.
-# return_whole_below = 3000
+# return_whole_below = 1500
 # max_share = 0.15
 # max_result_tokens = 1500
 

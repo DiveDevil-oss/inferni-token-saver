@@ -297,6 +297,11 @@ def check_answer(model: LocalModel | None, answer: str, src: Source) -> list[Cla
     return claims
 
 
+def _tidy(line: str) -> str:
+    """No space before punctuation ("embeds ." -> "embeds."), e.g. after a wrong citation was removed."""
+    return re.sub(r"\s+([.,;:])(?=\s|$)", r"\1", line).rstrip()
+
+
 def render(claims: list[Claim]) -> tuple[str, list[str], list[int]]:
     """(checked answer, unverified points with reasons, evidence line numbers)."""
     kept, dropped, evidence = [], [], []
@@ -304,17 +309,17 @@ def render(claims: list[Claim]) -> tuple[str, list[str], list[int]]:
         if c.status == UNVERIFIED:
             dropped.append(f"{c.text} ({c.reason})")
             continue
-        line = c.raw
+        line = _tidy(c.raw)
         if c.status in (VERIFIED, PARTLY) and c.evidence and not c.refs:
             line += f" [L{c.evidence[0]}]"
         elif c.status in (VERIFIED, PARTLY) and c.evidence and c.refs:
             cited = {n for a, b in c.refs for n in range(a - CONTEXT, b + CONTEXT + 1)}
             if not set(c.evidence) & cited:       # the model cited the wrong lines: point at the right ones
-                line = _REF.sub("", line).rstrip() + f" [L{c.evidence[0]}]"
+                line = _tidy(_REF.sub("", line)) + f" [L{c.evidence[0]}]"
         if c.status == PARTLY:
             line += " (a guess: not shown in the text)" if c.guess else " (partly checked)"
         kept.append(line)
-        evidence += [n for n in c.evidence if n not in evidence]
+        evidence += [n for n in dict.fromkeys(c.evidence) if n not in evidence]   # no repeats, even within a claim
     return "\n".join(kept), dropped, evidence
 
 

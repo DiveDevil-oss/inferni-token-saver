@@ -186,18 +186,27 @@ class Files:
             except OSError:
                 continue
             scanned += 1
-            hit = False
+            where = str(f.relative_to(p)) if p.is_dir() else f.name
+            # Matches whose context windows touch or overlap are merged into one block (no repeated lines).
+            blocks: list[list[int]] = []   # [lo, hi, first_match_line, last_match_line]
             for i, line in enumerate(lines):
                 if pat.search(line):
-                    hit = True
                     lo, hi = max(0, i - context), min(len(lines), i + context + 1)
-                    snippet = [redact(lines[j][:MAX_LINE_CHARS]) for j in range(lo, hi)]
-                    where = str(f.relative_to(p)) if p.is_dir() else f.name
-                    results.append({"file": where, "line": i + 1,
-                                    "text": snippet[0] if len(snippet) == 1 else snippet})
-                    if len(results) >= max_results:
-                        break
-            files_hit += hit
+                    if blocks and lo < blocks[-1][1]:
+                        blocks[-1][1] = hi
+                        blocks[-1][3] = i + 1
+                    else:
+                        if len(results) + len(blocks) >= max_results:
+                            break
+                        blocks.append([lo, hi, i + 1, i + 1])
+            for lo, hi, first, last in blocks:
+                snippet = [redact(lines[j][:MAX_LINE_CHARS]) for j in range(lo, hi)]
+                entry: dict[str, object] = {"file": where, "line": first,
+                                            "text": snippet[0] if len(snippet) == 1 else snippet}
+                if last != first:   # merged block: say which lines it covers
+                    entry["lines"] = f"{lo + 1}-{hi}"
+                results.append(entry)
+            files_hit += bool(blocks)
         out: dict[str, object] = {"searched": str(p), "files_scanned": scanned, "files_with_matches": files_hit,
                                   "matches": results}
         if len(results) >= max_results:

@@ -47,7 +47,7 @@ class Config:
     # The cost/saving limit: texts smaller than return_whole_below tokens come back whole; otherwise a result
     # (checked answer plus the real lines behind it) costs at most max_share of the whole text, capped at
     # max_result_tokens. check_answers checks the local model's answer against the text.
-    return_whole_below: int = 3000
+    return_whole_below: int = 1500
     max_share: float = 0.15
     max_result_tokens: int = 1500
     check_answers: bool = True

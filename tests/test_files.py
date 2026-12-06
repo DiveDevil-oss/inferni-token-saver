@@ -97,3 +97,11 @@ def test_estimate_tokens():
 ])
 def test_redaction_catches_secret_names_but_not_ordinary_words(line, hidden):
     assert (REDACTED in redact(line)) is hidden
+
+
+def test_search_context_merges_overlapping_blocks(root):
+    (root / "m.js").write_text("x\nrequire a\nrequire b\ny\nz\nz\nz\nrequire c\n")
+    out = Files([root]).search(str(root), "require", context=1)
+    assert [(m["line"], m["text"]) for m in out["matches"]] == [
+        (2, ["x", "require a", "require b", "y"]), (8, ["z", "require c"])]
+    assert out["matches"][0]["lines"] == "1-4"
