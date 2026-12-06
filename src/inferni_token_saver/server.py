@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -31,11 +32,14 @@ Inferni Token Saver keeps big files and pages out of the chat.
 """
 
 AUTO_HANDOFF = """\
-- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished or a result includes "handoff_due".
+- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished or a result
+  includes "handoff_due".
   Reuse the title for the same work. Saving one is not a reason to suggest a new chat. For earlier work in a new
   chat, use list_handoffs and offer to load the match.
 """
 
+LARGE_READ_LINES = 300      # read_lines asks for this many lines or more: suggest a cheaper tool
+MANY_MATCHES = 40           # search_files returns this many matches or more: suggest narrowing
 SEARCH_BASELINE_TOKENS = 4000   # per hit file: about one 400-line ranged read
 
 PathArg = Annotated[str, Field(description="Full path")]
@@ -47,6 +51,25 @@ def _key(source: object, parts: list, size: int) -> str:
     return f"{source}|{','.join(map(str, parts))}|{size}"
 
 
+def _drop_titles(node: object) -> None:
+    """Remove the auto-generated "title": "Max Results" labels from a JSON schema. They repeat the parameter name
+    and are loaded into the chat with every tool list. (A parameter that is itself called title is a dict, not a
+    string, so it stays.)"""
+    if isinstance(node, dict):
+        if isinstance(node.get("title"), str):
+            del node["title"]
+        for v in node.values():
+            _drop_titles(v)
+    elif isinstance(node, list):
+        for v in node:
+            _drop_titles(v)
+
+
+def _strip_schema_titles(mcp: MCPServer) -> None:
+    for tool in mcp._tool_manager.list_tools():
+        _drop_titles(tool.parameters)
+
+
 def _out_tokens(obj: object) -> int:
     return estimate_tokens(json.dumps(obj, ensure_ascii=False))
 
@@ -56,7 +79,10 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     model = model or LocalModel(cfg)
     handoffs = Handoffs(cfg.data_dir / "handoffs")
     savings = Savings(cfg.data_dir / "savings.json")
-    activity = Activity(cfg.handoff_after_calls, cfg.handoff_after_tokens)
+    # In Claude Code the context hook knows the real figure, so the rough estimate is only for other apps.
+    estimate = cfg.approx_context_reminder and not os.environ.get("CLAUDECODE")
+    activity = Activity(cfg.handoff_after_calls, cfg.handoff_after_tokens, cfg.context_window,
+                        cfg.new_chat_at_percent, estimate_context=bool(estimate))
     mcp = MCPServer(name="inferni-token-saver", title="Inferni Token Saver", version=__version__,
                     website_url="https://github.com/DiveDevil-oss/inferni-token-saver",
                     instructions=INSTRUCTIONS + (AUTO_HANDOFF if cfg.auto_handoff else ""))
@@ -77,10 +103,13 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             out = fn(*args, **kwargs)
-            if cfg.auto_handoff and isinstance(out, dict):
+            if isinstance(out, dict) and (cfg.auto_handoff or activity.estimate_context):
                 due = activity.note(_out_tokens(out))
-                if due:
+                if due and cfg.auto_handoff:
                     out["handoff_due"] = due
+                full = activity.context_note()
+                if full:
+                    out["new_chat_due"] = full
             return out
         return wrapper
 
@@ -108,6 +137,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     ) -> dict[str, object]:
         """Find text in a file or folder; returns only matching lines with numbers."""
         out = guard(files.search, path, query, regex, glob, max_results, context)
+        if len(out["matches"]) >= MANY_MATCHES:
+            out["hint"] = "Many matches. A narrower query or glob, or summarize_file, costs less."
         root = files.resolve(path)
         hit = {m["file"] for m in out["matches"]}
         # Compare with a bounded read of each hit file, not the whole file: the read guard stops whole reads of
@@ -126,8 +157,12 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     ) -> dict[str, object]:
         """Read part of a text file, with line numbers."""
         out = guard(files.read_lines, path, start, count)
-        out["savings"] = savings.record("read_lines", whole_file_tokens(files.resolve(path)), _out_tokens(out),
-                                       key=_key(files.resolve(path), [], whole_file_tokens(files.resolve(path))))
+        if count >= LARGE_READ_LINES:
+            out["hint"] = "Big range. search_files or summarize_file usually costs far less."
+        # Without this tool Claude would use Read with an offset and limit, which costs the same: no saving is
+        # claimed, the use is only counted.
+        result = _out_tokens(out)
+        out["savings"] = savings.record("read_lines", result, result)
         return out
 
     @mcp.tool(annotations=ro)
@@ -148,7 +183,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """A local model reads the whole file and returns a short summary or answer. For big files. Can take a minute."""
+        """A local model reads the whole file and returns a short summary or answer. For big files; slow."""
         p = guard(files.resolve, path, "file")
         if not files.is_text(p):
             raise ToolError(f"{p.name} is a binary file")
@@ -186,7 +221,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         next_steps: Annotated[str | None, Field(description="What to do next")] = None,
         files: Annotated[list[str] | None, Field(description="Files that matter for carrying on")] = None,
     ) -> dict[str, object]:
-        """Save a note (under 400 words) so the user can continue in a new chat. Same title within a week updates the note."""
+        """Save a note (under 400 words) so the user can continue in a new chat. Same title within a week updates it."""
         out = guard(handoffs.save, title, summary, next_steps, files)
         activity.reset()
         return out
@@ -226,7 +261,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         question: Annotated[str | None, Field(description="Anything specific to look for")] = None,
         explain: Annotated[bool, Field(description="Local model explains cause and fix")] = True,
     ) -> dict[str, object]:
-        """Find what went wrong in a log: errors grouped with counts, latest traceback, last lines, likely cause. Use first when an app or script failed."""
+        """Find what went wrong in a log: errors grouped with counts, latest traceback, last lines, likely cause.
+        Use first when an app or script failed."""
         scan = guard(scan_log, files, path)
         source = estimate_tokens(min(Path(scan["path"]).stat().st_size, 2 * 1024 * 1024))
         if explain and (scan["errors"] or question):
@@ -263,7 +299,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         max_words: Annotated[int, Field(ge=50, le=1500)] = 300,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """Overview of a project folder (what it is, layout, how to run it, state), from its README and config, via the local model."""
+        """Overview of a project folder (what it is, layout, how to run it, state), from its README and config."""
         root, material = guard(project_material, files, path, budget_chars())
         ask = question or ("What is this project and what does it do (name its main features, commands or tools), "
                            "how is it organised, how do you run it, and what state is it in? Mention the main "
@@ -325,4 +361,5 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         return ("Use token_savings and tell me, in a sentence or two, how much it has saved today, this week "
                 "and in total.")
 
+    _strip_schema_titles(mcp)
     return mcp

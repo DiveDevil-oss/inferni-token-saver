@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.0 (2026-12-06)
+
+- **Claude Desktop chats.** Without hooks, the server now estimates how full a chat is from its own tool results
+  and adds `new_chat_due` at `new_chat_at_percent` of `context_window` (then every 10%), asking Claude to save a
+  handoff and suggest a fresh chat. Skipped in Claude Code (the hook knows the real figure); switch off with
+  `approx_context_reminder = false`. A saved handoff no longer resets the estimate, a long pause does.
+- **Nudges toward cheaper tools:** `read_lines` for 300+ lines and `search_files` with 40+ matches add a `hint`.
+- **Tool list about 30% smaller than 0.6.0** (about 1,800 tokens loaded on every reply): the auto-generated
+  `title` labels are removed from every parameter schema.
+- `read_lines` no longer claims a saving (a ranged Read costs the same); it only counts as a use.
+- README: a "Claude Desktop chats" section with ready-made Project instructions.
+
 ## 0.7.0 (2026-12-06)
 
 - **Savings are counted honestly.** Asking about the same source again within an hour counts the use but saves

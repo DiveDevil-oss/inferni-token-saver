@@ -148,7 +148,37 @@ your PATH):
 
 Settings: `context_window` (default 200000; use 1000000 for 1M-context models) and `new_chat_at_percent`
 (default 85). The hook never blocks a message: if anything goes wrong it just stays quiet.
-Claude Desktop's chat tab has no hooks, so there Claude only suggests a new chat when you ask.
+Claude Desktop's chat tab has no hooks, so it gets a rougher version (see [Claude Desktop chats](#claude-desktop-chats)).
+
+### Claude Desktop chats
+
+Claude Desktop's chat tab has no hooks, so the read guard, the exact new-chat reminder and `--usage` don't apply
+there. The tools do, and three things are built in for apps like it:
+
+- **A rough new-chat reminder.** The server estimates how full the chat is from its own tool results (about
+  25,000 tokens of fixed context, plus the results, plus about 1,200 tokens per exchange). At `new_chat_at_percent`
+  of `context_window` (85% of 200,000 by default), and again every 10% after, results include `new_chat_due`,
+  asking Claude to save a handoff and suggest a fresh chat. It only counts what passed through these tools, so it
+  errs low and fires late, not early. It is skipped in Claude Code, where the hook knows the real figure. Turn it
+  off with `approx_context_reminder = false`.
+- **Nudges toward cheaper tools.** Asking `read_lines` for 300 lines or more, or getting 40 or more matches from
+  `search_files`, adds a `hint` pointing at a cheaper way.
+- **Handoff reminders** (`handoff_due`) work as everywhere else.
+
+Since nothing stops Claude from reading a whole file, put this in a Project's custom instructions (or your
+preferences) so the cheap way is the default:
+
+```
+Use the Inferni Token Saver tools before reading anything big.
+- Given a file path, call file_info first, then search_files and read_lines for just the part you need.
+  Don't ask me to paste or attach files.
+- Big file or web page: summarize_file / summarize_url with a question.
+- Why something failed: check_log. What a project is: summarize_project. What changed: summarize_changes.
+- If a result has handoff_due or new_chat_due, save a handoff with save_handoff and tell me in one line.
+```
+
+Attached or pasted files go into the chat in full before any tool can help, and Desktop chats can't be analysed
+with `--usage`. Giving Claude a path instead of attaching a file is the biggest single habit that helps.
 
 ### Read guard (Claude Code)
 
@@ -225,13 +255,14 @@ deliberately conservative:
   `"repeat": true`.
 - **Searches are measured against a bounded read** (at most 4,000 tokens per file that had a match), not the
   whole file, because the read guard stops whole reads of big files anyway.
+- **`read_lines` claims nothing**, because Claude's own ranged `Read` costs the same; it only counts as a use.
 - **Small texts come back whole** (under 1,500 tokens) and save nothing.
 
 It is not a measure of your plan usage. Every reply re-reads the whole chat, and most of that is fixed context
 that no tool can shrink. In a measured test chat (81 replies, average context 133,000 tokens, 10.8 million tokens
 processed) tool results were only 38,000 tokens. Token Saver kept about 9,000 of them out of the chat, which
 worked out at roughly **4% fewer tokens processed** after subtracting its own tool descriptions (about 2,100
-tokens loaded on every reply). That was a test-heavy chat full of small files, the worst case. The saving is
+tokens loaded on every reply, down from about 2,600 before 0.8.0). That was a test-heavy chat full of small files, the worst case. The saving is
 large when something big would otherwise be read whole: one 3,800-line `package-lock.json` is about 35,000 tokens,
 and a search or summary of it costs a few hundred. Use `inferni-token-saver --usage` to see your own chats.
 
@@ -340,6 +371,11 @@ check_answers = true        # check the local model's answers before Claude sees
 auto_handoff = true
 handoff_after_calls = 25    # remind Claude after this many tool calls since the last handoff...
 handoff_after_tokens = 30000  # ...or this many tokens of results
+
+# Claude Desktop has no hooks: estimate how full the chat is and remind Claude (see "Claude Desktop chats").
+approx_context_reminder = true
+context_window = 200000     # also used by the Claude Code new-chat hook
+new_chat_at_percent = 85
 
 # Read guard (see "Read guard (Claude Code)").
 read_guard = true

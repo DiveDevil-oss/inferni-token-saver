@@ -45,6 +45,10 @@ EXAMPLE_CONFIG = """\
 # context_window = 200000
 # new_chat_at_percent = 85
 
+# Claude Desktop has no hooks, so the server estimates how full the chat is from its own tool results and
+# reminds Claude at new_chat_at_percent. Rough, and skipped in Claude Code (the hook knows the real figure).
+# approx_context_reminder = true
+
 # Let summarize_url fetch addresses on your own network (routers, local servers). Off by default.
 # allow_private_urls = false
 

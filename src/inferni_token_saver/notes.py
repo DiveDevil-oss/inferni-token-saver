@@ -103,26 +103,63 @@ class Activity:
     """
 
     IDLE_RESET_S = 30 * 60
+    # Rough size of a chat as seen from a tool: what the app loads before any message (instructions, tool
+    # descriptions), plus the tool results, plus about this much for each exchange (the question, Claude's reply
+    # and the tool call). It only ever counts what passed through these tools, so it errs on the low side.
+    CONTEXT_BASELINE = 25_000
+    CONTEXT_PER_CALL = 1_200
 
-    def __init__(self, after_calls: int = 25, after_tokens: int = 30_000) -> None:
+    def __init__(self, after_calls: int = 25, after_tokens: int = 30_000, window: int = 200_000,
+                 percent: int = 85, estimate_context: bool = False) -> None:
         self.after_calls = after_calls
         self.after_tokens = after_tokens
+        self.window = window
+        self.percent = percent
+        self.estimate_context = estimate_context
+        self.last = 0.0
         self.reset()
+        self._reset_context()
 
     def reset(self) -> None:
+        """A handoff was saved: start counting for the next one. The chat itself carries on, so the context
+        estimate is not reset."""
         self.calls = 0
         self.tokens = 0
         self.reminders = 0
-        self.last = 0.0
+
+    def _reset_context(self) -> None:
+        self.ctx_calls = 0
+        self.ctx_tokens = 0
+        self.ctx_reminders = 0
+
+    def estimated_context(self) -> int:
+        return self.CONTEXT_BASELINE + self.ctx_tokens + self.ctx_calls * self.CONTEXT_PER_CALL
+
+    def context_note(self) -> str | None:
+        """For apps without hooks (Claude Desktop): a rough 'the chat is getting full' reminder, at the new-chat
+        percentage of the window and again every 10% after that. None when switched off or not yet due."""
+        if not self.estimate_context:
+            return None
+        used = self.estimated_context()
+        if used < self.window * self.percent / 100 + self.ctx_reminders * self.window * 0.10:
+            return None
+        self.ctx_reminders += 1
+        share = min(99, round(100 * used / self.window))
+        return (f"Rough estimate: this chat is about {share}% full (counted from tool results, so the real figure "
+                "may be higher). Save a handoff now with save_handoff (reuse the same title), then suggest "
+                "continuing in a fresh chat with load_handoff, and tell the user in one or two lines.")
 
     def note(self, tokens: int, now: float | None = None) -> str | None:
         """Count one tool call. Returns a reminder when a handoff is due (then again at twice the amount)."""
         now = now or time.time()
         if self.last and now - self.last > self.IDLE_RESET_S:
             self.reset()
+            self._reset_context()      # a long pause usually means a new chat
         self.last = now
         self.calls += 1
         self.tokens += max(0, tokens)
+        self.ctx_calls += 1
+        self.ctx_tokens += max(0, tokens)
         level = self.reminders + 1
         if self.calls >= self.after_calls * level or self.tokens >= self.after_tokens * level:
             self.reminders += 1

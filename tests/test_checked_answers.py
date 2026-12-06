@@ -95,16 +95,18 @@ def test_check_log_sets_guesses_apart(root, tmp_path):
 
 
 def test_render_dedupes_evidence_and_fixes_space_before_period():
-    from inferni_token_saver.grounded import Claim, VERIFIED, render
+    from inferni_token_saver.grounded import VERIFIED, Claim, render
     c = Claim.__new__(Claim)
-    c.status, c.raw, c.text, c.evidence, c.refs, c.guess, c.reason = VERIFIED, "It posts embeds .", "", [3, 3, 5], [], False, ""
+    c.status, c.raw, c.text = VERIFIED, "It posts embeds .", ""
+    c.evidence, c.refs, c.guess, c.reason = [3, 3, 5], [], False, ""
     summary, _, evidence = render([c])
     assert evidence == [3, 5] and summary.startswith("It posts embeds.")
 
 
 def test_render_tidies_space_left_by_removed_wrong_citation():
-    from inferni_token_saver.grounded import Claim, VERIFIED, render
+    from inferni_token_saver.grounded import VERIFIED, Claim, render
     c = Claim.__new__(Claim)
-    c.status, c.raw, c.text, c.evidence, c.refs, c.guess, c.reason = VERIFIED, "It posts embeds [1-2].", "", [30], [(1, 2)], False, ""
+    c.status, c.raw, c.text = VERIFIED, "It posts embeds [1-2].", ""
+    c.evidence, c.refs, c.guess, c.reason = [30], [(1, 2)], False, ""
     summary, _, _ = render([c])
     assert summary == "It posts embeds. [L30]"

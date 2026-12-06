@@ -36,9 +36,10 @@ def test_search_then_read(cfg, model, root):
     assert hits["matches"][0]["line"] == 3
     part = data(call(cfg, model, "read_lines", {"path": str(root / "bot.log"), "start": 2, "count": 3}))
     assert part["lines"][1] == "3: ERROR: lost connection"
-    assert part["savings"]["all_time"] > part["savings"]["this_call"] > 0
+    assert part["savings"]["this_call"] == 0       # a ranged read costs the same without the tool
+    assert part["savings"]["all_time"] > 0         # the search before it did save
     saved = data(call(cfg, model, "token_savings"))
-    assert saved["all_time"]["saved"] > 8000 and saved["local_model"]["ready"]
+    assert saved["all_time"]["saved"] > 3000 and saved["local_model"]["ready"]
 
 
 def test_summarize_file_reports_savings(cfg, model, fake, root):
