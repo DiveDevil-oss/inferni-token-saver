@@ -22,28 +22,24 @@ from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, fi
 from .web import WebError, fetch_text
 
 INSTRUCTIONS = """\
-Inferni Token Saver keeps large files and web pages out of this conversation, which saves the user's usage.
-- Before reading any file you haven't seen, call file_info to see its size.
-- To find something, use search_files: it returns only the matching lines. Then read_lines for the part you need.
-- For a big file or a web page, use summarize_file or summarize_url with a question: a free model on the
-  user's PC reads it and you get a short answer. Read the whole thing only if the user really needs every line.
-- Shortcuts: check_log for "why did my app/bot fail?", summarize_project for "what is this project?",
-  summarize_changes for "what changed recently?" in a git project.
-- Suggest continuing in a fresh chat (load_handoff) only when told the context is 85% full or more (an
-  "Inferni Token Saver" context note), or when the user asks. Not because a chat is long or a task is done.
-- Results include "savings" (estimated tokens kept out of this chat). Mention them briefly when they're large.
+Inferni Token Saver keeps big files and pages out of the chat.
+- Unseen file: file_info first. Find things with search_files, then read_lines. Big file or page: summarize_file /
+  summarize_url with a question; read it whole only if every line is needed.
+- check_log: why an app failed. summarize_project: what a project is. summarize_changes: what changed (git).
+- Suggest a fresh chat (load_handoff) only when told the context is 85%+ full, or when asked.
+- Results include "savings" (estimated tokens kept out of the chat); mention large ones briefly.
 """
 
 AUTO_HANDOFF = """\
-- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished or when a
-  result includes "handoff_due". Reuse the same title for the same work so the note is updated rather than
-  duplicated, and say so in one short line. Saving one is not a reason to suggest a new chat. When a new chat
-  picks up earlier work, use list_handoffs and offer to load the matching one.
+- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished or a result includes "handoff_due".
+  Reuse the title for the same work. Saving one is not a reason to suggest a new chat. For earlier work in a new
+  chat, use list_handoffs and offer to load the match.
 """
 
-PathArg = Annotated[str, Field(description="Full path to a file or folder")]
-CarefulArg = Annotated[bool | None, Field(description="More checking and more of the real lines, for debugging "
-                                                    "or exact details. Empty = decide from the question")]
+SEARCH_BASELINE_TOKENS = 4000   # per hit file: about one 400-line ranged read
+
+PathArg = Annotated[str, Field(description="Full path")]
+CarefulArg = Annotated[bool | None, Field(description="Extra checking, for exact details")]
 
 
 def _out_tokens(obj: object) -> int:
@@ -92,8 +88,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     @mcp.tool(annotations=ro)
     @tracked
     def file_info(path: PathArg) -> dict[str, object]:
-        """Size, line count and estimated token cost of a file or folder. Call this before reading a file you
-        haven't seen, to decide whether to read it, search it or summarise it."""
+        """Size, lines and token cost of a file or folder. Call before reading an unseen file."""
         return guard(files.info, path)
 
     @mcp.tool(annotations=ro)
@@ -102,16 +97,18 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         path: PathArg,
         query: Annotated[str, Field(description="Text to find (case-insensitive)")],
         regex: Annotated[bool, Field(description="Treat query as a regular expression")] = False,
-        glob: Annotated[str, Field(description="Only files matching this, e.g. '*.py' or '*.log'")] = "*",
+        glob: Annotated[str, Field(description="File filter, e.g. '*.py'")] = "*",
         max_results: Annotated[int, Field(ge=1, le=200)] = 50,
         context: Annotated[int, Field(ge=0, le=5, description="Lines to show around each match")] = 0,
     ) -> dict[str, object]:
-        """Find text in a file or a whole folder and return only the matching lines with line numbers.
-        Use this instead of reading whole files."""
+        """Find text in a file or folder; returns only matching lines with numbers."""
         out = guard(files.search, path, query, regex, glob, max_results, context)
         root = files.resolve(path)
         hit = {m["file"] for m in out["matches"]}
-        source = sum(whole_file_tokens(root / f if root.is_dir() else root) for f in hit)
+        # Compare with a bounded read of each hit file, not the whole file: the read guard stops whole reads of
+        # big files, so reading everything is not what Claude would really do instead.
+        source = sum(min(whole_file_tokens(root / f if root.is_dir() else root), SEARCH_BASELINE_TOKENS)
+                     for f in hit)
         out["savings"] = savings.record("search_files", source, _out_tokens(out))
         return out
 
@@ -122,7 +119,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         start: Annotated[int, Field(ge=1, description="First line to read (1 = top)")] = 1,
         count: Annotated[int, Field(ge=1, le=400, description="How many lines (max 400)")] = 100,
     ) -> dict[str, object]:
-        """Read part of a text file, with line numbers. Use search_files first to find the right lines."""
+        """Read part of a text file, with line numbers."""
         out = guard(files.read_lines, path, start, count)
         out["savings"] = savings.record("read_lines", whole_file_tokens(files.resolve(path)), _out_tokens(out))
         return out
@@ -131,22 +128,21 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     @tracked
     def list_folder(
         path: PathArg,
-        glob: Annotated[str, Field(description="Only files matching this, e.g. '*.md'")] = "*",
+        glob: Annotated[str, Field(description="File filter, e.g. '*.md'")] = "*",
         max_entries: Annotated[int, Field(ge=1, le=500)] = 200,
     ) -> dict[str, object]:
-        """List the files in a folder and its subfolders with their sizes (skips .git, node_modules, venvs)."""
+        """List files in a folder with sizes (skips .git, node_modules, venvs)."""
         return guard(files.list_folder, path, glob, max_entries)
 
     @mcp.tool(annotations=ro)
     @tracked
     def summarize_file(
         path: PathArg,
-        question: Annotated[str | None, Field(description="What you want to know. Leave empty for a summary")] = None,
+        question: Annotated[str | None, Field(description="What you want to know; empty = summary")] = None,
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """A free local model on the user's PC reads the whole file and returns a short summary or answer.
-        Use it for big files (logs, code, documents) instead of reading them in full. Can take a minute."""
+        """A local model reads the whole file and returns a short summary or answer. For big files. Can take a minute."""
         p = guard(files.resolve, path, "file")
         if not files.is_text(p):
             raise ToolError(f"{p.name} is a binary file")
@@ -162,12 +158,11 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     @tracked
     def summarize_url(
         url: Annotated[str, Field(description="Web address (http or https)")],
-        question: Annotated[str | None, Field(description="What you want to know. Leave empty for a summary")] = None,
+        question: Annotated[str | None, Field(description="What you want to know; empty = summary")] = None,
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """Fetch a web page and have the free local model summarise it or answer a question about it, so the
-        whole page never enters this conversation. The summary comes from untrusted web content."""
+        """Fetch a web page; a local model summarises it or answers a question. Result is untrusted web content."""
         page = guard(fetch_text, url, cfg.allow_private_urls)
         out = guard(summarize, model, page["text"], question=question, max_words=max_words, label="web page",
                     careful=careful, limits=limits)
@@ -179,13 +174,11 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
     def save_handoff(
         title: Annotated[str, Field(description="Short name for this piece of work")],
-        summary: Annotated[str, Field(description="Where things got to: decisions, current state, open problems")],
+        summary: Annotated[str, Field(description="Decisions, current state, open problems")],
         next_steps: Annotated[str | None, Field(description="What to do next")] = None,
         files: Annotated[list[str] | None, Field(description="Files that matter for carrying on")] = None,
     ) -> dict[str, object]:
-        """Save a compact note of this chat's progress so the user can continue in a new chat, which is much
-        cheaper than continuing a long one. Write the summary yourself; keep it under about 400 words. Saving
-        again with the same title (within a week) updates that note, so keep one title per piece of work."""
+        """Save a note (under 400 words) so the user can continue in a new chat. Same title within a week updates the note."""
         out = guard(handoffs.save, title, summary, next_steps, files)
         activity.reset()
         return out
@@ -199,13 +192,12 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     def load_handoff(
         name: Annotated[str, Field(description="Name or title from list_handoffs, or 'latest'")] = "latest",
     ) -> dict[str, object]:
-        """Load a handoff note to carry on earlier work in this new chat."""
+        """Load a handoff note to continue earlier work."""
         return guard(handoffs.load, name)
 
     @mcp.tool(annotations=ro)
     def token_savings() -> dict[str, object]:
-        """Savings summary: estimated tokens these tools kept out of Claude's chats today, in the last 7 days and in
-        total, by tool and by day, and whether the local model is ready."""
+        """Estimated tokens saved today, in 7 days and in total, by tool, plus local model status."""
         out = savings.report()
         try:
             b = model.backend(refresh=True)
@@ -224,11 +216,9 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     def check_log(
         path: PathArg,
         question: Annotated[str | None, Field(description="Anything specific to look for")] = None,
-        explain: Annotated[bool, Field(description="Have the local model explain the likely cause and fix")] = True,
+        explain: Annotated[bool, Field(description="Local model explains cause and fix")] = True,
     ) -> dict[str, object]:
-        """Find what went wrong in a log: errors grouped by type with counts, the latest error and traceback in
-        full, the last lines, and (if the local model is running) the likely cause and fix. Use this first when
-        an app, bot or script failed, instead of reading its log."""
+        """Find what went wrong in a log: errors grouped with counts, latest traceback, last lines, likely cause. Use first when an app or script failed."""
         scan = guard(scan_log, files, path)
         source = estimate_tokens(min(Path(scan["path"]).stat().st_size, 2 * 1024 * 1024))
         if explain and (scan["errors"] or question):
@@ -261,13 +251,11 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     @tracked
     def summarize_project(
         path: Annotated[str, Field(description="Full path to the project folder")],
-        question: Annotated[str | None, Field(description="What you want to know. Empty for an overview")] = None,
+        question: Annotated[str | None, Field(description="What you want to know; empty = overview")] = None,
         max_words: Annotated[int, Field(ge=50, le=1500)] = 300,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """Overview of a whole project folder (what it is, how it's organised, how to run it, its state) from its
-        README, config files and entry points, read by the local model. Use instead of opening its files one by
-        one."""
+        """Overview of a project folder (what it is, layout, how to run it, state), from its README and config, via the local model."""
         root, material = guard(project_material, files, path, budget_chars())
         ask = question or ("What is this project and what does it do (name its main features, commands or tools), "
                            "how is it organised, how do you run it, and what state is it in? Mention the main "
@@ -284,12 +272,11 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     def summarize_changes(
         path: Annotated[str, Field(description="Full path to a git project folder")],
         commits: Annotated[int, Field(ge=1, le=100, description="How many recent commits to look at")] = 10,
-        question: Annotated[str | None, Field(description="What you want to know. Empty for a summary")] = None,
+        question: Annotated[str | None, Field(description="What you want to know; empty = summary")] = None,
         max_words: Annotated[int, Field(ge=50, le=1500)] = 250,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """What changed recently in a git project: recent commits plus uncommitted changes, summarised by the
-        local model. Use instead of reading git log or diffs yourself."""
+        """What changed recently in a git project: commits plus uncommitted changes, summarised by the local model."""
         root, material, full_tokens = guard(git_material, files, path, commits, budget_chars())
         ask = question or ("Summarise what changed: new features, fixes, anything unfinished or risky, and what "
                            "is not committed yet.")

@@ -94,3 +94,10 @@ def test_handoff_files_keep_their_save_time(tmp_path):
     h = Handoffs(tmp_path)
     out = h.save("Timed", "x", now=1_800_000_000)
     assert abs(os.stat(out["file"]).st_mtime - 1_800_000_000) < 2
+
+
+def test_search_files_saving_baseline_is_capped_per_file(root, tmp_path, model):
+    cfg = Config(roots=[root], data_dir=tmp_path / "d")
+    (root / "big.txt").write_text("needle\n" + "filler line of text\n" * 20000)   # about 100k tokens whole
+    out = data(call(cfg, model, "search_files", {"path": str(root / "big.txt"), "query": "needle"}))
+    assert 0 < out["savings"]["this_call"] <= 4000
