@@ -126,8 +126,8 @@ class Activity:
             self.reminders += 1
             return (f"This chat has used these tools a lot ({self.calls} calls, about {self.tokens:,} tokens of "
                     "results since the last handoff). Save a handoff now with save_handoff (reuse the same title "
-                    "to update an earlier one), tell the user in one line, and suggest they continue in a fresh "
-                    "chat, which is much cheaper than a long one.")
+                    "to update an earlier one) and tell the user in one line. Don't suggest a new chat for this; "
+                    "that waits until the context is 85% full.")
         return None
 
 

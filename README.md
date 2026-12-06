@@ -109,8 +109,8 @@ Without a local model the search, read, log and handoff tools still work, so it'
 Long chats are the biggest hidden cost: every message re-reads the whole conversation. Inferni Token Saver
 asks Claude to keep a handoff note up to date by itself, so starting a fresh chat never loses your place:
 
-- Claude saves a handoff **without being asked** when a piece of work is finished or the chat has grown long,
-  and tells you in one line.
+- Claude saves a handoff **without being asked** when a piece of work is finished, and tells you in one line.
+  Saving a handoff doesn't mean you need a new chat.
 - Saving again under the same title **updates the same note**, so each piece of work has one current handoff
   instead of a pile of old ones. The newest 50 notes are kept.
 - Claude can't see how long a chat is from inside a tool, so the token saver counts instead: after 25 tool calls
@@ -121,6 +121,30 @@ asks Claude to keep a handoff note up to date by itself, so starting a fresh cha
 
 Switch it off with `auto_handoff = false`, or change when reminders come with `handoff_after_calls` and
 `handoff_after_tokens` in the config file.
+
+### New-chat reminder (Claude Code)
+
+Claude suggests continuing in a fresh chat **only once the context is 85% full**, not just because a chat is
+long or a task is done. A tool can't see the chat, so this uses a Claude Code hook: before each message it reads
+how many tokens Claude's latest reply used (from the chat transcript) and, at 85% or more, tells Claude to save
+a handoff and suggest a fresh chat. Below that it does nothing and costs nothing.
+
+Add it to `%USERPROFILE%\.claude\settings.json` (use the full path to `inferni-token-saver.exe` if it isn't on
+your PATH):
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "inferni-token-saver --context-hook" } ] }
+    ]
+  }
+}
+```
+
+Settings: `context_window` (default 200000; use 1000000 for 1M-context models) and `new_chat_at_percent`
+(default 85). The hook never blocks a message: if anything goes wrong it just stays quiet.
+Claude Desktop's chat tab has no hooks, so there Claude only suggests a new chat when you ask.
 
 ### Shortcuts in Claude's + menu
 

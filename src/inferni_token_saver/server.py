@@ -29,15 +29,16 @@ Inferni Token Saver keeps large files and web pages out of this conversation, wh
   user's PC reads it and you get a short answer. Read the whole thing only if the user really needs every line.
 - Shortcuts: check_log for "why did my app/bot fail?", summarize_project for "what is this project?",
   summarize_changes for "what changed recently?" in a git project.
-- When this chat has grown long, offer save_handoff so the user can continue in a fresh chat (load_handoff).
+- Suggest continuing in a fresh chat (load_handoff) only when told the context is 85% full or more (an
+  "Inferni Token Saver" context note), or when the user asks. Not because a chat is long or a task is done.
 - Results include "savings" (estimated tokens kept out of this chat). Mention them briefly when they're large.
 """
 
 AUTO_HANDOFF = """\
-- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished, when this
-  chat has gone past about 20 messages, or when a result includes "handoff_due". Reuse the same title for the
-  same work so the note is updated rather than duplicated, and say so in one short line. When a new chat picks
-  up earlier work, use list_handoffs and offer to load the matching one.
+- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished or when a
+  result includes "handoff_due". Reuse the same title for the same work so the note is updated rather than
+  duplicated, and say so in one short line. Saving one is not a reason to suggest a new chat. When a new chat
+  picks up earlier work, use list_handoffs and offer to load the matching one.
 """
 
 PathArg = Annotated[str, Field(description="Full path to a file or folder")]

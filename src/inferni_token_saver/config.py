@@ -27,7 +27,7 @@ ENV_MODEL = "INFERNI_TS_MODEL"
 ENV_DATA_DIR = "INFERNI_TS_DATA_DIR"
 KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allow_private_urls", "data_dir",
          "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
-         "handoff_after_calls", "handoff_after_tokens"}
+         "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent"}
 
 
 class ConfigError(ValueError):
@@ -55,6 +55,9 @@ class Config:
     auto_handoff: bool = True
     handoff_after_calls: int = 25
     handoff_after_tokens: int = 30_000
+    # New-chat reminder (Claude Code hook): suggest a fresh chat only once the context is this full.
+    context_window: int = 200_000
+    new_chat_at_percent: int = 85
     source: Path | None = None
 
 
@@ -122,7 +125,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         cfg.allow_private_urls = data["allow_private_urls"]
     limits = {"return_whole_below": (int, 0, 1_000_000), "max_result_tokens": (int, 100, 100_000),
               "max_share": (float, 0.01, 1.0), "handoff_after_calls": (int, 1, 10_000),
-              "handoff_after_tokens": (int, 1000, 10_000_000)}
+              "handoff_after_tokens": (int, 1000, 10_000_000),
+              "context_window": (int, 10_000, 10_000_000), "new_chat_at_percent": (int, 1, 100)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]

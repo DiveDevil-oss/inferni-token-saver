@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-06)
+
+- **New chat only at 85% context.** Claude no longer suggests a fresh chat because a chat is long or a task is
+  done. A new Claude Code hook, `inferni-token-saver --context-hook`, reads how full the context really is from
+  the chat transcript and, at 85% or more, asks Claude to save a handoff and suggest a fresh chat.
+  Settings: `context_window` (default 200000), `new_chat_at_percent` (default 85).
+- Handoffs are still saved automatically when work is finished or `handoff_due` arrives, but that no longer
+  comes with a new-chat suggestion. The "about 20 messages" rule is gone.
+
 ## 0.4.0 (2026-12-05)
 
 - **Automatic handoffs.** Claude is asked to save a handoff by itself when a piece of work is finished or the

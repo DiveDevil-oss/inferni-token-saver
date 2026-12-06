@@ -40,6 +40,11 @@ EXAMPLE_CONFIG = """\
 # handoff_after_calls = 25
 # handoff_after_tokens = 30000
 
+# New-chat reminder for Claude Code (see README, "New-chat reminder"): Claude suggests a fresh chat only once
+# the context is this full. Set context_window to your model's context size (1000000 for 1M-context models).
+# context_window = 200000
+# new_chat_at_percent = 85
+
 # Let summarize_url fetch addresses on your own network (routers, local servers). Off by default.
 # allow_private_urls = false
 """
@@ -72,6 +77,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="print the settings and local model status, then exit")
     ap.add_argument("--init", action="store_true", help="create an example config file, then exit")
     ap.add_argument("--savings", action="store_true", help="show how many tokens have been saved, then exit")
+    ap.add_argument("--context-hook", action="store_true",
+                    help="Claude Code UserPromptSubmit hook: remind Claude when the chat's context is nearly full")
     ap.add_argument("--version", action="version", version=f"inferni-token-saver {__version__}")
     args = ap.parse_args(argv)
 
@@ -89,7 +96,18 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config, roots=args.root, model=args.model)
     except ConfigError as e:
         log(str(e))
-        return 2
+        return 0 if args.context_hook else 2  # exit code 2 from a hook would block the user's message
+
+    if args.context_hook:
+        # A hook must never block the user's message: any problem means no reminder.
+        try:
+            from .context import context_reminder
+            out = context_reminder(json.load(sys.stdin), cfg.context_window, cfg.new_chat_at_percent)
+            if out:
+                print(json.dumps(out))
+        except Exception as e:  # noqa: BLE001
+            log(f"context hook: {e}")
+        return 0
 
     if args.savings:
         from .notes import Savings
