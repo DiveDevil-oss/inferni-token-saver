@@ -42,6 +42,11 @@ PathArg = Annotated[str, Field(description="Full path")]
 CarefulArg = Annotated[bool | None, Field(description="Extra checking, for exact details")]
 
 
+def _key(source: object, parts: list, size: int) -> str:
+    """Identity of what was read, so asking about the same file again is not counted as a new saving."""
+    return f"{source}|{','.join(map(str, parts))}|{size}"
+
+
 def _out_tokens(obj: object) -> int:
     return estimate_tokens(json.dumps(obj, ensure_ascii=False))
 
@@ -109,7 +114,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         # big files, so reading everything is not what Claude would really do instead.
         source = sum(min(whole_file_tokens(root / f if root.is_dir() else root), SEARCH_BASELINE_TOKENS)
                      for f in hit)
-        out["savings"] = savings.record("search_files", source, _out_tokens(out))
+        out["savings"] = savings.record("search_files", source, _out_tokens(out), key=_key(root, sorted(hit), source))
         return out
 
     @mcp.tool(annotations=ro)
@@ -121,7 +126,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     ) -> dict[str, object]:
         """Read part of a text file, with line numbers."""
         out = guard(files.read_lines, path, start, count)
-        out["savings"] = savings.record("read_lines", whole_file_tokens(files.resolve(path)), _out_tokens(out))
+        out["savings"] = savings.record("read_lines", whole_file_tokens(files.resolve(path)), _out_tokens(out),
+                                       key=_key(files.resolve(path), [], whole_file_tokens(files.resolve(path))))
         return out
 
     @mcp.tool(annotations=ro)
@@ -151,7 +157,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
                     careful=careful, limits=limits)
         out = {"path": str(p), **out}
         out["savings"] = savings.record("summarize_file", out["tokens"]["source_estimate"],
-                                        out["tokens"]["summary_estimate"])
+                                        out["tokens"]["summary_estimate"],
+                                        key=_key(p, [], out["tokens"]["source_estimate"]))
         return out
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
@@ -168,7 +175,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
                     careful=careful, limits=limits)
         out = {"url": page["url"], "title": page["title"], **out}
         out["savings"] = savings.record("summarize_url", out["tokens"]["source_estimate"],
-                                        out["tokens"]["summary_estimate"])
+                                        out["tokens"]["summary_estimate"],
+                                        key=_key(page["url"], [], out["tokens"]["source_estimate"]))
         return out
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
@@ -244,7 +252,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
                 scan["explained_by"] = model.backend().label
             except ModelError as e:
                 scan["explanation_unavailable"] = str(e)
-        scan["savings"] = savings.record("check_log", source, _out_tokens(scan))
+        scan["savings"] = savings.record("check_log", source, _out_tokens(scan), key=_key(scan["path"], [], source))
         return scan
 
     @mcp.tool(annotations=ro)
@@ -264,7 +272,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
                     careful=careful, limits=limits)
         out = {"project": str(root), **out}
         out["savings"] = savings.record("summarize_project", out["tokens"]["source_estimate"],
-                                        out["tokens"]["summary_estimate"])
+                                        out["tokens"]["summary_estimate"],
+                                        key=_key(root, [], out["tokens"]["source_estimate"]))
         return out
 
     @mcp.tool(annotations=ro)
@@ -285,7 +294,8 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         out = {"project": str(root), "commits_looked_at": commits, **out}
         out["tokens"]["source_estimate"] = max(out["tokens"]["source_estimate"], full_tokens)
         out["savings"] = savings.record("summarize_changes", out["tokens"]["source_estimate"],
-                                        out["tokens"]["summary_estimate"])
+                                        out["tokens"]["summary_estimate"],
+                                        key=_key(root, [], out["tokens"]["source_estimate"]))
         return out
 
     # ------------------------------------------------------------ prompts (Claude's + menu)

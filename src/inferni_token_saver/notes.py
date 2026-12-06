@@ -137,9 +137,11 @@ class Savings:
     """How many tokens the tools kept out of Claude's conversations (estimates)."""
 
     _thread_lock = threading.Lock()   # calls in one server run in threads; several servers can share the file
+    REPEAT_WINDOW = 3600              # seconds: the same source again within this time is already in the chat
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._seen: dict[str, float] = {}
 
     @contextmanager
     def _locked(self, timeout: float = 5.0, stale: float = 10.0):
@@ -189,8 +191,24 @@ class Savings:
     def _saved(b: dict) -> int:
         return max(0, b["source"] - b["result"])
 
-    def record(self, tool: str, source_tokens: int, result_tokens: int, today: str | None = None) -> dict[str, int]:
-        """Add one use, and return the running totals so the tool can show them."""
+    def _is_repeat(self, key: str | None, now: float) -> bool:
+        """True if this source was already read through the tools within REPEAT_WINDOW. Without the tools Claude
+        would have read it once and had it in the chat since, so a repeat is not a new saving."""
+        if not key:
+            return False
+        last = self._seen.get(key)
+        self._seen[key] = now
+        if len(self._seen) > 500:
+            self._seen = {k: t for k, t in self._seen.items() if now - t < self.REPEAT_WINDOW}
+        return last is not None and now - last < self.REPEAT_WINDOW
+
+    def record(self, tool: str, source_tokens: int, result_tokens: int, today: str | None = None,
+               key: str | None = None, now: float | None = None) -> dict[str, int]:
+        """Add one use, and return the running totals so the tool can show them. `key` names the source read
+        (path or URL plus size); asking about the same source again within an hour counts the use but saves 0."""
+        repeat = self._is_repeat(key, time.time() if now is None else now)
+        if repeat:
+            source_tokens = result_tokens
         with self._locked():
             data = self._read()
             today = today or time.strftime("%Y-%m-%d")
@@ -208,9 +226,12 @@ class Savings:
                 tmp.replace(self.path)
             except OSError:
                 pass  # the tally is nice to have, never worth failing a tool call over
-        return {"this_call": max(0, int(source_tokens) - int(result_tokens)),
-                "today": self._saved(self._bucket(data["days"][today])),
-                "all_time": sum(self._saved(self._bucket(t)) for t in data["tools"].values())}
+        out = {"this_call": max(0, int(source_tokens) - int(result_tokens)),
+               "today": self._saved(self._bucket(data["days"][today])),
+               "all_time": sum(self._saved(self._bucket(t)) for t in data["tools"].values())}
+        if repeat:
+            out["repeat"] = True      # same source as an earlier call: no new saving counted
+        return out
 
     def report(self, today: str | None = None) -> dict:
         data = self._read()

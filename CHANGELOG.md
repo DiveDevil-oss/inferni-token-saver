@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0 (2026-12-06)
+
+- **Savings are counted honestly.** Asking about the same source again within an hour counts the use but saves
+  0 (results show `"repeat": true`); `search_files` is measured against a bounded read (4,000 tokens per hit
+  file) instead of the whole file. README now explains how savings are counted and what to expect.
+- **Savings counter no longer loses counts** when tool calls run at the same time or several servers share the
+  file (lock inside the process plus a lock file).
+- **Smaller summaries threshold:** texts under 1,500 tokens (was 3,000) come back whole; larger ones are
+  summarised and checked. Mid-size files, project overviews and diffs now actually save tokens.
+- `search_files` with `context` merges overlapping blocks (no repeated lines; merged blocks carry `lines`).
+- Checked answers: no repeated evidence lines, no stray space before punctuation.
+- Tool descriptions and server instructions are about 20% shorter (about 2,100 tokens loaded each turn).
+
 ## 0.6.0 (2026-12-06)
 
 - **Read guard.** A Claude Code PreToolUse hook, `inferni-token-saver --read-guard`, turns down reading a big

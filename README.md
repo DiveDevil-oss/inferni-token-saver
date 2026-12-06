@@ -53,7 +53,7 @@ things the text never mentions (such as "probably a firewall" for a log that doe
 removed, along with any advice that rests on them. If nothing in an answer holds up, Claude gets the exact lines
 that match the question instead.
 
-**The cost/saving limit:** texts under 3,000 tokens come back whole, since a summary isn't worth the risk.
+**The cost/saving limit:** texts under 1,500 tokens come back whole, since a summary isn't worth the risk.
 Above that, a result costs at most 15% of reading the whole text, and never more than 1,500 tokens.
 Debugging and exact-detail questions get **careful mode**: more checking and more real lines (up to 25% or
 2,500 tokens). The checking itself runs on your PC, so it costs a few seconds, not Claude usage.
@@ -192,7 +192,7 @@ Inferni Token Saver adds ready-made prompts to Claude Desktop's **+** menu, so c
 
 Every result includes a `savings` line (tokens saved by that call, today and in total), so Claude can tell you
 as it goes. Ask *"how much has the token saver saved?"* for the full breakdown, or run this in a terminal
-(example output):
+(example output, illustrative numbers):
 
 ```powershell
 inferni-token-saver --savings
@@ -210,6 +210,26 @@ Inferni Token Saver: estimated tokens kept out of your AI chats
     check_log               31,050   (9 uses)
     ...
 ```
+
+#### How savings are counted, and what to expect
+
+The tally is an **estimate of what Claude would have read without the tools, minus what it read instead**. It is
+deliberately conservative:
+
+- **Repeats don't count.** Asking about the same file, page or project again within an hour counts as a use but
+  saves 0, because without the tools Claude would have read it once and kept it in the chat. Results then carry
+  `"repeat": true`.
+- **Searches are measured against a bounded read** (at most 4,000 tokens per file that had a match), not the
+  whole file, because the read guard stops whole reads of big files anyway.
+- **Small texts come back whole** (under 1,500 tokens) and save nothing.
+
+It is not a measure of your plan usage. Every reply re-reads the whole chat, and most of that is fixed context
+that no tool can shrink. In a measured test chat (81 replies, average context 133,000 tokens, 10.8 million tokens
+processed) tool results were only 38,000 tokens. Token Saver kept about 9,000 of them out of the chat, which
+worked out at roughly **4% fewer tokens processed** after subtracting its own tool descriptions (about 2,100
+tokens loaded on every reply). That was a test-heavy chat full of small files, the worst case. The saving is
+large when something big would otherwise be read whole: one 3,800-line `package-lock.json` is about 35,000 tokens,
+and a search or summary of it costs a few hundred. Use `inferni-token-saver --usage` to see your own chats.
 
 ## Install
 

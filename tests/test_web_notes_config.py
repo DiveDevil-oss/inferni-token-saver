@@ -136,3 +136,17 @@ def test_savings_ignores_a_stale_lock_file(tmp_path):
     lock.write_text("")
     os.utime(lock, (0, 0))      # left behind long ago by a crashed process
     assert Savings(path).record("x", 100, 10, today="2026-12-06")["this_call"] == 90
+
+
+def test_savings_repeat_of_same_source_counts_the_use_but_saves_nothing(tmp_path):
+    s = Savings(tmp_path / "s.json")
+    first = s.record("summarize_file", 3000, 400, today="2026-12-06", key="a.py|3000", now=1000)
+    again = s.record("summarize_file", 3000, 400, today="2026-12-06", key="a.py|3000", now=1100)
+    other = s.record("summarize_file", 3000, 400, today="2026-12-06", key="b.py|3000", now=1200)
+    later = s.record("summarize_file", 3000, 400, today="2026-12-06", key="a.py|3000", now=1100 + 3601)
+    assert first["this_call"] == 2600 and "repeat" not in first
+    assert again["this_call"] == 0 and again["repeat"] is True
+    assert other["this_call"] == 2600          # a different source is a new saving
+    assert later["this_call"] == 2600          # after an hour it may no longer be in the chat
+    r = s.report(today="2026-12-06")
+    assert r["today"] == {"saved": 2600 * 3, "uses": 4}
