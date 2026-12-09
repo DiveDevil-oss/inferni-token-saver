@@ -4,6 +4,7 @@
 
 - find_code: a short leftover at the end of a file (under 10 lines) joins the chunk before it, so a 1-line piece
   no longer ranks first. Old indexes are rebuilt once.
+- With `model = "auto"`, the main model no longer picks the small `fast_model` just because it was pulled last.
 
 ## 0.10.0 (2026-12-09)
 

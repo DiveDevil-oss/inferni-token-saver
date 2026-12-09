@@ -71,6 +71,13 @@ def test_fast_model_is_used_when_set(tmp_path):
     assert fake.bodies[-1]["model"] == "gemma4:12b"
 
 
+def test_auto_main_model_skips_the_fast_model(tmp_path):
+    cfg = Config(roots=[tmp_path], data_dir=tmp_path / "d", fast_model="tiny:1b")
+    fake = FakeOllama(models=("tiny:1b", "gemma4:12b"))  # Ollama lists the newest pull first
+    LocalModel(cfg, client=httpx.Client(transport=httpx.MockTransport(fake.handler))).chat("s", "u")
+    assert fake.bodies[-1]["model"] == "gemma4:12b"
+
+
 def test_new_settings_load(tmp_path):
     p = tmp_path / "c.toml"
     p.write_text('fast_model = "tiny:1b"\nsmart_squash = false\nsmart_squash_seconds = 4\ncache_days = 0\n',

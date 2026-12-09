@@ -78,6 +78,9 @@ class LocalModel:
                              "Searching and reading files still work without it.")
         for kind, url, names in found:
             usable = _usable(names)
+            fast = self.cfg.fast_model.strip()
+            if fast and wanted == "auto":  # "auto" picks the main model: the small one goes last
+                usable.sort(key=lambda n: n == fast or n.split(":")[0] == fast)
             if wanted != "auto":
                 match = next((n for n in names if n == wanted or n.split(":")[0] == wanted), None)
                 if match:
