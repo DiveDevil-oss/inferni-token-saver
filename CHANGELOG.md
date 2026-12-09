@@ -1,7 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-09)
 
+Everything below works on its own through Claude Code hooks: nobody has to remember to use it.
+
+- **Output squasher** (`--post-tool`, PostToolUse): tidies noisy Bash, PowerShell and browser output (colours,
+  progress bars, pip/npm/git noise, repeated lines) and parks anything still big in a file, giving Claude the
+  start, end, error lines and the path. Running the same command again shows it in full.
+- **Read guard: diffs and outlines.** Re-reading a file after a small change gives only the diff; turning down a
+  big file comes with its outline (classes, functions, headings and line numbers).
+- **Short answers and CLAUDE.md check** at chat start (`terse`).
+- **Automatic handoffs** before a summary (`--compact-hook`, PreCompact) and at the end (`--end-hook`, SessionEnd).
+- **Real usage log**: each chat's real token use is logged at the end and shown by `token_savings` / `--savings`.
 - **Project memory.** Set `workspace` in the config and the server keeps a `PROJECTS.md` there listing every
   project with its description, git state, recent edits, status, current state and next steps. New tools
   `project_memory` and `update_project`; hooks `--project-hook` (PostToolUse) and `--session-hook` (SessionStart)

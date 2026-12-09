@@ -4,8 +4,10 @@ The token-saving tools only help when Claude calls them, and a busy Claude reach
 guard makes the cheap way the default: ``inferni-token-saver --read-guard`` runs before Read, a plain
 ``cat``/``Get-Content`` of one file, and a browser's full page text, and turns down:
 
-- a whole big file (more than ``read_guard_lines`` lines): search it, read a range, or summarize it instead;
+- a whole big file (more than ``read_guard_lines`` lines): search it, read a range, or summarize it instead,
+  with the file's outline (classes, functions, headings and their lines) so Claude can pick the range at once;
 - a file read again in the same chat although it hasn't changed: it is already in the context;
+- a file read again after it changed, when the change is small: Claude gets just the changes (a diff);
 - page text with no limit or a limit over ``page_text_max_chars``.
 
 It is a nudge, never a wall: when Claude repeats a call the guard turned down, it goes through. Any problem in
@@ -13,6 +15,8 @@ the guard itself lets the call through too.
 """
 from __future__ import annotations
 
+import difflib
+import hashlib
 import json
 import re
 import shlex
@@ -24,6 +28,8 @@ SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf
 WHOLE_FILE_COMMAND = re.compile(r"^\s*(cat|type|get-content|gc)\s+(.+?)\s*$", re.IGNORECASE)
 STATE_DAYS = 7
 MAX_COUNT_BYTES = 20_000_000  # don't count lines of something huge; it's big either way
+SNAPSHOT_MAX_BYTES = 300_000  # keep a copy of files up to this size, to answer a re-read with a diff
+DIFF_MAX_CHARS = 12_000
 
 
 def count_lines(path: Path) -> int:
@@ -42,6 +48,7 @@ class GuardState:
     def __init__(self, folder: Path, session: str) -> None:
         safe = re.sub(r"[^A-Za-z0-9_-]", "_", session or "unknown")[:80]
         self.path = folder / f"{safe}.json"
+        self.snaps = folder / "snap" / safe
         try:
             self.data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -60,6 +67,9 @@ class GuardState:
             for old in self._folder.glob("*.json"):
                 if old.stat().st_mtime < cutoff:
                     old.unlink(missing_ok=True)
+            for old in self._folder.glob("snap/*/*.txt"):
+                if old.stat().st_mtime < cutoff:
+                    old.unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -69,6 +79,30 @@ class GuardState:
             self.data["denied"].remove(key)
             return True
         return False
+
+    def _snap_path(self, path: Path) -> Path:
+        return self.snaps / (hashlib.sha1(str(path).lower().encode()).hexdigest()[:16] + ".txt")
+
+    def snapshot(self, path: Path) -> None:
+        """Keep a copy of what Claude just read, so a later re-read can be answered with only the changes."""
+        try:
+            if path.stat().st_size <= SNAPSHOT_MAX_BYTES:
+                self.snaps.mkdir(parents=True, exist_ok=True)
+                self._snap_path(path).write_bytes(path.read_bytes())
+        except OSError:
+            pass
+
+    def changes(self, path: Path) -> str | None:
+        """A unified diff between the copy read earlier and the file now, if both are there and it is small."""
+        try:
+            old = self._snap_path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+            new = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        diff = "\n".join(difflib.unified_diff(old, new, "before", "now", n=2, lineterm=""))
+        if not diff or len(diff) > min(DIFF_MAX_CHARS, sum(len(x) + 1 for x in new) // 2):
+            return None
+        return diff
 
     def deny(self, key: str, tokens: int) -> None:
         self.data["denied"] = (self.data["denied"] + [key])[-50:]
@@ -93,16 +127,20 @@ def _file_check(path: Path, state: GuardState, max_lines: int, call: str) -> dic
     mtime = path.stat().st_mtime
     if state.second_try(key):
         state.data["reads"][str(path)] = mtime
+        state.snapshot(path)
         return None
     lines = count_lines(path)
     tokens = path.stat().st_size // 4
     if lines > max_lines:
         state.deny(key, tokens)
+        from .outline import outline
+        mapping = outline(path)
         return _deny(
             f"{path.name} has {lines:,} lines (about {tokens:,} tokens). Don't read it whole: use Grep or "
             f"search_files to find the part you need, then Read with offset/limit (or read_lines); use "
             f"summarize_file to understand it, check_log for a log. If you really need all of it, repeat the "
-            f"same call and it will go through.")
+            f"same call and it will go through."
+            + (f"\nOutline (line numbers) to pick a range from:\n{mapping}" if mapping else ""))
     seen = state.data["reads"].get(str(path))
     if seen is not None and abs(seen - mtime) < 0.001:
         state.deny(key, tokens)
@@ -110,7 +148,17 @@ def _file_check(path: Path, state: GuardState, max_lines: int, call: str) -> dic
             f"{path.name} hasn't changed since you read it earlier in this chat, so it is already in your "
             f"context. Use what you read before. If it was dropped from the context (after a summary), repeat "
             f"the same call and it will go through.")
+    if seen is not None:
+        diff = state.changes(path)
+        if diff:
+            state.deny(key, max(0, tokens - len(diff) // 4))
+            state.data["reads"][str(path)] = mtime
+            state.snapshot(path)
+            return _deny(
+                f"{path.name} changed since you read it earlier in this chat. Here are only the changes, so "
+                f"you don't need to read it whole again (repeat the same call if you do):\n{diff}")
     state.data["reads"][str(path)] = mtime
+    state.snapshot(path)
     return None
 
 

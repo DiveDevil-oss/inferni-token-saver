@@ -29,7 +29,7 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
          "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
-         "new_chat_after_tokens", "workspace"}
+         "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks"}
 
 
 class ConfigError(ValueError):
@@ -71,6 +71,14 @@ class Config:
     read_guard: bool = True
     read_guard_lines: int = 200
     page_text_max_chars: int = 8000
+    # Output squasher (Claude Code PostToolUse hook): tidy noisy command/browser output and park anything still
+    # over squash_max_chars in a file, giving Claude its start, end, error lines and the file's path.
+    squash: bool = True
+    squash_max_chars: int = 6000
+    # SessionStart hook: short-answer rules for Claude, and a warning when CLAUDE.md/MEMORY.md grow big.
+    terse: bool = True
+    # PreCompact/SessionEnd hooks: save an automatic handoff from the transcript and log the chat's real usage.
+    auto_handoff_hooks: bool = True
     # Project memory: a folder whose subfolders are your projects. PROJECTS.md is kept up to date there. None = off.
     workspace: Path | None = None
     source: Path | None = None
@@ -143,7 +151,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
               "handoff_after_tokens": (int, 1000, 10_000_000),
               "context_window": (int, 10_000, 10_000_000), "new_chat_at_percent": (int, 1, 100),
               "new_chat_after_tokens": (int, 0, 10_000_000_000),
-              "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000)}
+              "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000),
+              "squash_max_chars": (int, 1000, 1_000_000)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]
@@ -151,7 +160,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
             if wrong_type or not lo <= v <= hi:
                 raise ConfigError(f"{key} must be a number between {lo} and {hi}")
             setattr(cfg, key, kind(v))
-    for key in ("check_answers", "auto_handoff", "read_guard", "approx_context_reminder"):
+    for key in ("check_answers", "auto_handoff", "read_guard", "approx_context_reminder", "squash", "terse",
+                "auto_handoff_hooks"):
         if key in data:
             if not isinstance(data[key], bool):
                 raise ConfigError(f"{key} must be true or false")

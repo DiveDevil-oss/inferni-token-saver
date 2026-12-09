@@ -60,10 +60,21 @@ EXAMPLE_CONFIG = """\
 # read_guard = true
 # read_guard_lines = 200
 # page_text_max_chars = 8000
+
+# Output squasher for Claude Code (PostToolUse hook): tidies noisy command and browser output, and parks
+# anything still over squash_max_chars in a file (Claude gets the start, end, error lines and the path).
+# squash = true
+# squash_max_chars = 6000
+
+# SessionStart hook: short-answer rules, and a warning when CLAUDE.md or MEMORY.md grow big.
+# terse = true
+
+# PreCompact and SessionEnd hooks: automatic handoff from the transcript, and the chat's real token use.
+# auto_handoff_hooks = true
 """
 
 
-def format_savings(r: dict) -> str:
+def format_savings(r: dict, real: dict | None = None) -> str:
     """The savings report as a few readable lines for a terminal."""
     if not r["all_time"]["uses"]:
         return r["headline"]
@@ -78,6 +89,10 @@ def format_savings(r: dict) -> str:
         lines += ["", "  Last 14 days:"]
         lines += [f"    {day}  {'#' * max(1, round(28 * v / peak)) if v else '':<28} {v:,}"
                   for day, v in r["by_day"].items()]
+    if real:
+        lines += ["", f"  Real chats, last 7 days: {real['chats']} chats, {real['tokens_processed']:,} tokens "
+                      f"processed, {real['output']:,} written"]
+        lines += [f"    {name:<32}{t:>12,}" for name, t in real["tool_results_by_tool"].items()]
     return "\n".join(lines)
 
 
@@ -98,6 +113,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="Claude Code PostToolUse hook (Edit|Write): record the edit in PROJECTS.md")
     ap.add_argument("--session-hook", action="store_true",
                     help="Claude Code SessionStart hook: give Claude the project memory at the start of a chat")
+    ap.add_argument("--post-tool", action="store_true",
+                    help="Claude Code PostToolUse hook (Bash|PowerShell|browser text): shrink noisy output")
+    ap.add_argument("--compact-hook", action="store_true",
+                    help="Claude Code PreCompact hook: save an automatic handoff before the chat is summarized")
+    ap.add_argument("--end-hook", action="store_true",
+                    help="Claude Code SessionEnd hook: save an automatic handoff and log the chat's real usage")
     ap.add_argument("--scan-projects", action="store_true", help="rescan the workspace and rewrite PROJECTS.md, then exit")
     ap.add_argument("--usage", nargs="?", const="latest", metavar="TRANSCRIPT",
                     help="show where a Claude Code chat's tokens went (default: the latest chat), then exit")
@@ -119,7 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         log(str(e))
         # Exit code 2 from a hook would block the user's message or the tool call
-        return 0 if (args.context_hook or args.read_guard or args.project_hook or args.session_hook) else 2
+        hook = (args.context_hook or args.read_guard or args.project_hook or args.session_hook or args.post_tool
+                or args.compact_hook or args.end_hook)
+        return 0 if hook else 2
 
     if args.context_hook:
         # A hook must never block the user's message: any problem means no reminder.
@@ -146,20 +169,69 @@ def main(argv: list[str] | None = None) -> int:
             log(f"read guard: {e}")
         return 0
 
-    if args.project_hook or args.session_hook:
-        # Hooks never block: any problem means nothing is recorded or added.
+    if args.post_tool:
+        # Never in the way: any problem leaves the tool's output as it was.
         try:
-            from .registry import Registry, session_context, touched_path
+            if cfg.squash:
+                from .notes import Savings
+                from .squash import post_tool
+                data = json.load(sys.stdin)
+                out, before, after = post_tool(data, cfg.data_dir, cfg.squash_max_chars)
+                if out:
+                    print(json.dumps(out))
+                    Savings(cfg.data_dir / "savings.json").record("output_squash", before // 4, after // 4)
+        except Exception as e:  # noqa: BLE001
+            log(f"post-tool hook: {e}")
+        return 0
+
+    if args.compact_hook or args.end_hook:
+        try:
+            if cfg.auto_handoff_hooks:
+                from .lifecycle import auto_handoff, log_usage
+                data = json.load(sys.stdin)
+                auto_handoff(data, cfg.data_dir / "handoffs", "before the chat was summarized" if args.compact_hook
+                             else f"chat ended: {data.get('reason') or 'exit'}")
+                if args.end_hook:
+                    log_usage(data, cfg.data_dir)
+        except Exception as e:  # noqa: BLE001
+            log(f"{'compact' if args.compact_hook else 'end'} hook: {e}")
+        return 0
+
+    if args.project_hook:
+        # Hooks never block: any problem means nothing is recorded.
+        try:
+            from .registry import Registry, touched_path
             if cfg.workspace:
-                reg = Registry(cfg.workspace)
-                if args.project_hook:
-                    path = touched_path(json.load(sys.stdin))
-                    if path:
-                        reg.touch(path)
-                else:
-                    print(json.dumps(session_context(reg)))
+                path = touched_path(json.load(sys.stdin))
+                if path:
+                    Registry(cfg.workspace).touch(path)
         except Exception as e:  # noqa: BLE001
             log(f"project hook: {e}")
+        return 0
+
+    if args.session_hook:
+        # Each part on its own: a problem in one still lets the others through.
+        notes: list[str] = []
+        try:
+            data = json.load(sys.stdin)
+        except Exception:  # noqa: BLE001
+            data = {}
+        try:
+            from .lifecycle import start_notes
+            notes += start_notes(data, cfg.terse)
+        except Exception as e:  # noqa: BLE001
+            log(f"session hook: {e}")
+        try:
+            from .registry import Registry, session_context
+            if cfg.workspace:
+                ctx = session_context(Registry(cfg.workspace))
+                if ctx:
+                    notes.append(ctx["hookSpecificOutput"]["additionalContext"])
+        except Exception as e:  # noqa: BLE001
+            log(f"project hook: {e}")
+        if notes:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                     "additionalContext": "\n\n".join(notes)}}))
         return 0
 
     if args.scan_projects:
@@ -180,8 +252,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.savings:
+        from .lifecycle import USAGE_LOG, usage_report
         from .notes import Savings
-        print(format_savings(Savings(cfg.data_dir / "savings.json").report()))
+        print(format_savings(Savings(cfg.data_dir / "savings.json").report(), usage_report(cfg.data_dir / USAGE_LOG)))
         return 0
 
     if args.check:

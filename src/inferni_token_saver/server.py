@@ -17,8 +17,8 @@ from .config import Config
 from .files import FileError, Files, estimate_tokens
 from .grounded import Source
 from .model import LocalModel, ModelError
-from .registry import Registry, RegistryError
 from .notes import Activity, Handoffs, NoteError, Savings
+from .registry import Registry, RegistryError
 from .scenarios import _tail, git_material, log_digest, project_material, scan_log
 from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, finish, summarize
 from .web import WebError, fetch_text
@@ -246,6 +246,10 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     def token_savings() -> dict[str, object]:
         """Estimated tokens saved today, in 7 days and in total, by tool, plus local model status."""
         out = savings.report()
+        from .lifecycle import USAGE_LOG, usage_report
+        real = usage_report(cfg.data_dir / USAGE_LOG)
+        if real:
+            out["real_usage"] = real
         try:
             b = model.backend(refresh=True)
             out["local_model"] = {"ready": True, "using": b.label, "available": b.models[:10],

@@ -194,8 +194,10 @@ guard is a Claude Code hook that makes the cheap way the default. Before Read, a
 file, or a browser's page text, it turns down:
 
 - **a big file read whole** (over `read_guard_lines`, default 200 lines): Claude is told to search it, read a
-  range with offset/limit, or summarize it;
+  range with offset/limit, or summarize it, and is given the file's **outline** (classes, functions or headings
+  with their line numbers) so it can read the right range straight away;
 - **a file read again** in the same chat although it hasn't changed: it is already in the context;
+- **a file read again after a small change**: Claude gets only the changes (a diff) instead of the whole file;
 - **page text with no limit** or over `page_text_max_chars` (default 8000): use find, read_page or a limit.
 
 It is a nudge, not a wall: when Claude repeats a call the guard turned down, it goes through (for when it really
@@ -212,6 +214,56 @@ and any problem in the guard lets the call through. Turn it off with `read_guard
   }
 }
 ```
+
+### Output squasher (Claude Code)
+
+Command output is the other big filler: test runs, `pip install`, `git log`, browser page dumps. The squasher is
+a PostToolUse hook that runs after Bash, PowerShell and the browser's text tools. The command has already run;
+the hook only changes what Claude sees, so no command is rewritten and no permission changes. It:
+
+- strips colour codes and progress-bar redraws, drops known noise (pip "already satisfied", npm deprecation
+  warnings, git hints, download bars) and folds runs of identical lines into one line with a count;
+- **parks** output still over `squash_max_chars` (default 6000): the whole text is saved under
+  `~/.inferni-token-saver/parked/` (kept 3 days) and Claude gets the start, the end, the error-looking lines
+  from the middle, and the file's path to Grep or `read_lines`.
+
+Nothing is lost, and running the same command again within ten minutes shows the plain output. Images are never
+touched. Turn it off with `squash = false`.
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "Bash|PowerShell|mcp__.*__(get_page_text|read_page|read_console_messages|read_network_requests|javascript_tool|read_logs|find)",
+        "hooks": [ { "type": "command", "command": "inferni-token-saver --post-tool", "timeout": 10 } ] }
+    ]
+  }
+}
+```
+
+### Chat start and end (Claude Code)
+
+- **Short answers** (`--session-hook`, SessionStart): Claude gets short-answer rules at the start of every chat
+  (replies cost more per token than reading). It is also warned when a `CLAUDE.md` or `MEMORY.md` has grown past
+  120 lines or 10 KB, since those are re-read with every reply, and offers to trim it. Turn off with `terse = false`.
+- **Automatic handoffs** (`--compact-hook` on PreCompact, `--end-hook` on SessionEnd): before a chat is
+  summarized and when it ends, a handoff note is saved from the transcript (the latest requests, files changed,
+  the last answer), one per chat, updated in place. `load_handoff` finds it in the next chat.
+- **Real usage** (`--end-hook`): each chat's real token use (from Claude Code's own records) goes into
+  `usage_log.jsonl`; `token_savings` and `--savings` show the last 7 days next to the estimated savings.
+  Turn both off with `auto_handoff_hooks = false`.
+
+```json
+{
+  "hooks": {
+    "PreCompact": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --compact-hook", "timeout": 30 } ] } ],
+    "SessionEnd": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --end-hook", "timeout": 30 } ] } ]
+  }
+}
+```
+
+Tip: set `"env": { "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet" }` in Claude Code's settings so helper agents that
+don't name a model use a cheaper one.
 
 ### Where a whole chat's tokens went
 
@@ -388,6 +440,14 @@ new_chat_at_percent = 85
 read_guard = true
 read_guard_lines = 200      # turn down reading a file whole when it has more lines than this
 page_text_max_chars = 8000  # turn down page text with no limit or over this many characters
+
+# Output squasher (see "Output squasher (Claude Code)").
+squash = true
+squash_max_chars = 6000     # park output still bigger than this after tidying
+
+# Chat start and end hooks (see "Chat start and end (Claude Code)").
+terse = true                # short-answer rules and a CLAUDE.md size warning at chat start
+auto_handoff_hooks = true   # automatic handoff before a summary and at the end; real usage log
 
 # summarize_url refuses addresses on your own network unless you set this.
 allow_private_urls = false
