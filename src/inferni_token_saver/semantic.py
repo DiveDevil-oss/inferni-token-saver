@@ -16,6 +16,9 @@ from .files import Files, redact
 from .model import LocalModel
 
 CHUNK_LINES = 40
+MIN_TAIL_LINES = 10  # a shorter last piece is joined to the chunk before it
+MIN_CHUNK_CHARS = 20
+INDEX_VERSION = 2  # bump when chunking changes, so old indexes are rebuilt
 MAX_FILE_BYTES = 300_000
 MAX_CHUNKS = 4000
 BATCH = 32
@@ -27,12 +30,17 @@ SKIP_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
 
 
 def _chunks(lines: list[str]) -> list[tuple[int, int, str]]:
+    """Split into CHUNK_LINES-line chunks. A short tail joins the chunk before it, so a 1-line leftover
+    can't outrank real code on a vague match."""
+    starts = list(range(0, len(lines), CHUNK_LINES))
+    if len(starts) > 1 and len(lines) - starts[-1] < MIN_TAIL_LINES:
+        starts.pop()
     out = []
-    for start in range(0, len(lines), CHUNK_LINES):
-        part = lines[start:start + CHUNK_LINES]
-        text = "\n".join(part).strip()
-        if len(text) > 20:
-            out.append((start + 1, start + len(part), text))
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(lines)
+        text = "\n".join(lines[start:end]).strip()
+        if len(text) > MIN_CHUNK_CHARS:
+            out.append((start + 1, end, text))
     return out
 
 
@@ -57,7 +65,8 @@ class CodeIndex:
     def _load(self, path: Path) -> dict:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("files"), dict):
+            if (isinstance(data, dict) and isinstance(data.get("files"), dict)
+                    and data.get("version") == INDEX_VERSION):
                 return data
         except (OSError, ValueError):
             pass
@@ -102,7 +111,7 @@ class CodeIndex:
                 vectors += self.model.embed([f"{rel}\n{c[2][:2000]}" for c in batch], self.embed_model)
             new[rel] = {"mtime": mtime, "chunks": [[a, b, [round(x, 5) for x in v]]
                                                    for (a, b, _t), v in zip(chunks, vectors, strict=True)]}
-        index = {"root": str(root), "embed_model": self.embed_model, "files": new}
+        index = {"version": INDEX_VERSION, "root": str(root), "embed_model": self.embed_model, "files": new}
         if todo or set(old) != set(new):
             self.folder.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(index), encoding="utf-8")

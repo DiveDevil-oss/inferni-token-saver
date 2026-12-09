@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- find_code: a short leftover at the end of a file (under 10 lines) joins the chunk before it, so a 1-line piece
+  no longer ranks first. Old indexes are rebuilt once.
+
 ## 0.10.0 (2026-12-09)
 
 More work for the local model, so Claude reads less. Every hook helper has a short time limit and falls back to

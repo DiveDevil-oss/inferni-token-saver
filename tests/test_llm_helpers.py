@@ -129,6 +129,15 @@ def test_find_code_ranks_by_meaning_and_reindexes_only_changes(cfg, model, fake,
     assert again["results"][0]["file"] == "a.py" and again["indexed"]["updated_now"] == 0
 
 
+def test_short_tail_joins_the_chunk_before_it():
+    from inferni_token_saver.semantic import CHUNK_LINES, _chunks
+    lines = [f"line number {i} with some text" for i in range(CHUNK_LINES + 1)]
+    assert [(a, b) for a, b, _ in _chunks(lines)] == [(1, CHUNK_LINES + 1)]
+    lines = [f"line number {i} with some text" for i in range(CHUNK_LINES + 15)]
+    assert [(a, b) for a, b, _ in _chunks(lines)] == [(1, CHUNK_LINES), (CHUNK_LINES + 1, CHUNK_LINES + 15)]
+    assert [(a, b) for a, b, _ in _chunks(["one short file line with text"])] == [(1, 1)]
+
+
 def test_find_code_says_how_to_get_the_embedding_model(cfg, root):
     def handler(request):
         if str(request.url).endswith("/api/tags"):
