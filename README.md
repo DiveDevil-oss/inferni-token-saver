@@ -217,6 +217,9 @@ and any problem in the guard lets the call through. Turn it off with `read_guard
 
 ### Output squasher (Claude Code)
 
+> **Windows:** Claude Code runs hook commands in Git Bash, so write full paths in hooks with forward slashes
+> (`C:/Users/you/.../inferni-token-saver.exe`). Backslashes are eaten and the hook silently never runs.
+
 Command output is the other big filler: test runs, `pip install`, `git log`, browser page dumps. The squasher is
 a PostToolUse hook that runs after Bash, PowerShell and the browser's text tools. The command has already run;
 the hook only changes what Claude sees, so no command is rewritten and no permission changes. It:
