@@ -66,6 +66,18 @@ EXAMPLE_CONFIG = """\
 # squash = true
 # squash_max_chars = 6000
 
+# Local model in the hooks (each falls back if the model is slow or off): a gist on top of cut output,
+# a section map for big files with no code outline, and the automatic handoff's summary.
+# smart_squash = true
+# smart_squash_seconds = 6
+# llm_outline = true
+# llm_handoff = true
+# A smaller model for those quick jobs (empty = the main model), e.g. "gemma3:1b".
+# fast_model = ""
+# Embedding model for find_code (ollama pull nomic-embed-text), and how long answers are cached.
+# embed_model = "nomic-embed-text"
+# cache_days = 7
+
 # SessionStart hook: short-answer rules, and a warning when CLAUDE.md or MEMORY.md grow big.
 # terse = true
 
@@ -160,9 +172,15 @@ def main(argv: list[str] | None = None) -> int:
         # Like the context hook: a problem in the guard lets the tool call through.
         try:
             if cfg.read_guard:
-                from .guard import read_guard
+                from .guard import make_mapper, read_guard
+                mapper = None
+                if cfg.llm_outline:
+                    from .cache import AnswerCache
+                    from .model import fast_model
+                    mapper = make_mapper(fast_model(cfg), AnswerCache(cfg.data_dir / "cache", cfg.cache_days),
+                                         cfg.smart_squash_seconds)
                 out = read_guard(json.load(sys.stdin), cfg.data_dir / "guard", cfg.read_guard_lines,
-                                 cfg.page_text_max_chars)
+                                 cfg.page_text_max_chars, mapper=mapper)
                 if out:
                     print(json.dumps(out))
         except Exception as e:  # noqa: BLE001
@@ -174,9 +192,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if cfg.squash:
                 from .notes import Savings
-                from .squash import post_tool
+                from .squash import make_gist, post_tool
                 data = json.load(sys.stdin)
-                out, before, after = post_tool(data, cfg.data_dir, cfg.squash_max_chars)
+                gist = None
+                if cfg.smart_squash:
+                    from .model import fast_model
+                    gist = make_gist(fast_model(cfg), cfg.smart_squash_seconds)
+                out, before, after = post_tool(data, cfg.data_dir, cfg.squash_max_chars, gist=gist)
                 if out:
                     print(json.dumps(out))
                     Savings(cfg.data_dir / "savings.json").record("output_squash", before // 4, after // 4)
@@ -187,10 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.compact_hook or args.end_hook:
         try:
             if cfg.auto_handoff_hooks:
-                from .lifecycle import auto_handoff, log_usage
+                from .lifecycle import auto_handoff, log_usage, make_writer
                 data = json.load(sys.stdin)
+                writer = None
+                if cfg.llm_handoff:
+                    from .model import fast_model
+                    writer = make_writer(fast_model(cfg), 15)
                 auto_handoff(data, cfg.data_dir / "handoffs", "before the chat was summarized" if args.compact_hook
-                             else f"chat ended: {data.get('reason') or 'exit'}")
+                             else f"chat ended: {data.get('reason') or 'exit'}", writer=writer)
                 if args.end_hook:
                     log_usage(data, cfg.data_dir)
         except Exception as e:  # noqa: BLE001

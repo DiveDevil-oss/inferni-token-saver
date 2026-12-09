@@ -29,7 +29,9 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "return_whole_below", "max_share", "max_result_tokens", "check_answers", "auto_handoff",
          "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
-         "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks"}
+         "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks",
+         "fast_model", "embed_model", "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
+         "cache_days"}
 
 
 class ConfigError(ValueError):
@@ -79,6 +81,18 @@ class Config:
     terse: bool = True
     # PreCompact/SessionEnd hooks: save an automatic handoff from the transcript and log the chat's real usage.
     auto_handoff_hooks: bool = True
+    # Local-model helpers. fast_model: a small model for quick jobs in hooks ("" = the main model). smart_squash:
+    # the squasher adds the local model's short gist (and likely cause/fix if it failed) on top of the exact
+    # lines, if it answers within smart_squash_seconds. llm_handoff: automatic handoffs are written by the local
+    # model. llm_outline: the read guard asks the local model for a map of big files that have no code outline.
+    # embed_model: for find_code (search by meaning). cache_days: how long local-model answers are reused.
+    fast_model: str = ""
+    embed_model: str = "nomic-embed-text"
+    smart_squash: bool = True
+    smart_squash_seconds: int = 6
+    llm_handoff: bool = True
+    llm_outline: bool = True
+    cache_days: int = 7
     # Project memory: a folder whose subfolders are your projects. PROJECTS.md is kept up to date there. None = off.
     workspace: Path | None = None
     source: Path | None = None
@@ -131,6 +145,11 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(raw_roots, list) or not all(isinstance(r, str) and r for r in raw_roots):
             raise ConfigError('roots must be a list of folders, for example roots = ["C:/Users/me/projects"]')
         cfg.roots = [_path(r, base) for r in raw_roots]
+    for key in ("fast_model", "embed_model"):
+        if key in data:
+            if not isinstance(data[key], str):
+                raise ConfigError(f"{key} must be text")
+            setattr(cfg, key, data[key].strip())
     for key in ("model", "ollama_url", "lmstudio_url"):
         if key in data:
             if not isinstance(data[key], str) or not data[key].strip():
@@ -152,7 +171,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
               "context_window": (int, 10_000, 10_000_000), "new_chat_at_percent": (int, 1, 100),
               "new_chat_after_tokens": (int, 0, 10_000_000_000),
               "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000),
-              "squash_max_chars": (int, 1000, 1_000_000)}
+              "squash_max_chars": (int, 1000, 1_000_000), "smart_squash_seconds": (int, 1, 60),
+              "cache_days": (int, 0, 365)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]
@@ -161,7 +181,7 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
                 raise ConfigError(f"{key} must be a number between {lo} and {hi}")
             setattr(cfg, key, kind(v))
     for key in ("check_answers", "auto_handoff", "read_guard", "approx_context_reminder", "squash", "terse",
-                "auto_handoff_hooks"):
+                "auto_handoff_hooks", "smart_squash", "llm_handoff", "llm_outline"):
         if key in data:
             if not isinstance(data[key], bool):
                 raise ConfigError(f"{key} must be true or false")

@@ -25,7 +25,8 @@ def test_tools_and_annotations(cfg, model):
     tools = anyio.run(run)
     assert set(tools) == {"file_info", "search_files", "read_lines", "list_folder", "summarize_file",
                           "summarize_url", "save_handoff", "list_handoffs", "load_handoff", "token_savings",
-                          "check_log", "summarize_project", "summarize_changes"}
+                          "check_log", "summarize_project", "summarize_changes", "ask_output", "find_code",
+                          "review_diff", "draft"}
     assert all(t.annotations.read_only_hint for n, t in tools.items() if n != "save_handoff")
     assert not tools["save_handoff"].annotations.destructive_hint
 

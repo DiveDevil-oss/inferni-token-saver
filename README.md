@@ -105,6 +105,15 @@ wouldn't be cheaper.
 | `summarize_project` | Overview of a project folder from its README, config and entry points | Yes |
 | `summarize_changes` | What changed recently in a git project, including uncommitted work | Yes |
 | `token_savings` | Savings summary (today, last 7 days, all time, by tool and day) and local model status | No |
+| `find_code` | Search a project by meaning ("where is the guard re-pointed?"): files and line ranges to read | Yes (embedding model) |
+| `ask_output` | Ask a question about a command output the squasher cut and parked | Yes |
+| `review_diff` | Local pre-check of a git diff for likely bugs, checked against the diff lines | Yes |
+| `draft` | First draft of a commit message, docstring, test stub or README text, for Claude to check | Yes |
+
+Answers from the local model are cached by the exact text and question (`cache_days`, default 7): asking the same
+thing about an unchanged file, page or diff again costs nothing and takes no time. `find_code` needs an embedding
+model: `ollama pull nomic-embed-text` (or set `embed_model`). Its index is kept per project and only changed files
+are indexed again.
 
 Without a local model the search, read, log and handoff tools still work, so it's useful on any PC.
 
@@ -232,6 +241,21 @@ the hook only changes what Claude sees, so no command is rewritten and no permis
 
 Nothing is lost, and running the same command again within ten minutes shows the plain output. Images are never
 touched. Turn it off with `squash = false`.
+
+**Gist from the local model** (`smart_squash`, on by default): when output is cut and a local model is running,
+its 3-line reading (what ran, did it work, and if not the likely cause and fix) goes on top, marked as the local
+model's. The exact lines stay below it, so a wrong gist can't hide anything. The model gets
+`smart_squash_seconds` (default 6); if it is slower or not running there is simply no gist. Claude can ask more
+about the cut part with `ask_output`.
+
+**Local model helpers in the other hooks** (each falls back to the plain behaviour if the model is slow or off):
+
+- `llm_outline`: when the read guard turns down a big file with no code outline (logs, text, data), the local
+  model maps its sections with line ranges, from a sample spread through the file. Cached per file version.
+- `llm_handoff`: automatic handoffs start with the local model's "Where we got to / Next" note; the exact
+  requests stay below it.
+- `fast_model`: a smaller model for these quick jobs (for example `gemma3:1b`), keeping the main model for
+  summaries. Empty uses the main model.
 
 ```json
 {

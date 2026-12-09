@@ -28,6 +28,11 @@ class FakeOllama:
                 raise httpx.ConnectError("closed")
             return httpx.Response(200, json={"data": [{"id": m} for m in self.models]})
         body = json.loads(request.content)
+        if url.endswith("/api/embed"):     # a tiny pretend embedding: counts of a few words
+            self.embeds = getattr(self, "embeds", 0) + len(body["input"])
+            words = ("timer", "guard", "spike", "login")
+            return httpx.Response(200, json={"embeddings": [[t.lower().count(w) + 0.01 for w in words]
+                                                            for t in body["input"]]})
         self.bodies.append(body)
         self.prompts.append(body["messages"][-1]["content"])
         reply = self.reply(body) if callable(self.reply) else self.reply

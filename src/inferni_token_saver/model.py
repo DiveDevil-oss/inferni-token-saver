@@ -37,8 +37,9 @@ def _usable(names: list[str]) -> list[str]:
 
 
 class LocalModel:
-    def __init__(self, cfg: Config, client: httpx.Client | None = None) -> None:
+    def __init__(self, cfg: Config, client: httpx.Client | None = None, name: str | None = None) -> None:
         self.cfg = cfg
+        self.name = (name or cfg.model).strip() or "auto"
         self.client = client or httpx.Client(timeout=TIMEOUT_S, trust_env=False)
         self._backend: Backend | None = None
         self._checked = 0.0
@@ -64,7 +65,7 @@ class LocalModel:
         """The model to use. Checked again at most every 30 s, so starting Ollama later just works."""
         if self._backend and not refresh and time.time() - self._checked < 30:
             return self._backend
-        wanted = self.cfg.model
+        wanted = self.name
         found: list[tuple[str, str, list[str]]] = []
         names = self._probe_ollama()
         if names is not None:
@@ -96,19 +97,22 @@ class LocalModel:
         return self._backend
 
     # ------------------------------------------------------------ asking it
-    def chat(self, system: str, user: str, max_tokens: int = 1024) -> tuple[str, dict[str, int]]:
-        """Returns (answer, usage). usage has prompt/answer token counts when the backend reports them."""
+    def chat(self, system: str, user: str, max_tokens: int = 1024,
+             timeout: float | None = None) -> tuple[str, dict[str, int]]:
+        """Returns (answer, usage). usage has prompt/answer token counts when the backend reports them.
+        ``timeout`` (seconds) is for hooks, which must answer quickly or not at all."""
         b = self.backend()
+        t = TIMEOUT_S if timeout is None else timeout
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         try:
             if b.kind == "ollama":
                 body = {"model": b.model, "messages": msgs, "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
                         "options": {"num_ctx": self.cfg.context_tokens, "temperature": 0,
                                     "num_predict": max_tokens}}
-                r = self.client.post(f"{b.url}/api/chat", json=body)
+                r = self.client.post(f"{b.url}/api/chat", json=body, timeout=t)
                 if r.status_code == 400 and "think" in r.text.lower():   # model without a thinking switch
                     body.pop("think")
-                    r = self.client.post(f"{b.url}/api/chat", json=body)
+                    r = self.client.post(f"{b.url}/api/chat", json=body, timeout=t)
                 r.raise_for_status()
                 data = r.json()
                 text = data.get("message", {}).get("content", "")
@@ -116,7 +120,7 @@ class LocalModel:
             else:
                 r = self.client.post(f"{b.url}/v1/chat/completions",
                                      json={"model": b.model, "messages": msgs, "temperature": 0,
-                                           "max_tokens": max_tokens, "stream": False})
+                                           "max_tokens": max_tokens, "stream": False}, timeout=t)
                 r.raise_for_status()
                 data = r.json()
                 text = data["choices"][0]["message"]["content"] or ""
@@ -135,3 +139,38 @@ class LocalModel:
         if not text:
             raise ModelError(f"{b.label} returned an empty answer")
         return text, usage
+
+    # ------------------------------------------------------------ embeddings (search by meaning)
+    def embed(self, texts: list[str], model_name: str) -> list[list[float]]:
+        """One vector per text, from an embedding model (Ollama or LM Studio)."""
+        b = self.backend()
+        try:
+            if b.kind == "ollama":
+                r = self.client.post(f"{b.url}/api/embed", json={"model": model_name, "input": texts,
+                                                                  "keep_alive": KEEP_ALIVE})
+                if r.status_code == 404:
+                    raise ModelError(f"Embedding model {model_name!r} isn't installed. With Ollama: "
+                                     f"ollama pull {model_name}")
+                r.raise_for_status()
+                vectors = r.json()["embeddings"]
+            else:
+                r = self.client.post(f"{b.url}/v1/embeddings", json={"model": model_name, "input": texts})
+                r.raise_for_status()
+                vectors = [d["embedding"] for d in r.json()["data"]]
+        except httpx.TimeoutException as e:
+            raise ModelError(f"{b.label} took too long to index") from e
+        except httpx.HTTPStatusError as e:
+            raise ModelError(f"Embedding failed: {e.response.text[:300]}") from e
+        except httpx.HTTPError as e:
+            self._backend = None
+            raise ModelError(f"Lost contact with {b.label}: {e}") from e
+        except (ValueError, KeyError, IndexError, TypeError) as e:
+            raise ModelError("The embedding reply couldn't be read") from e
+        if len(vectors) != len(texts):
+            raise ModelError("The embedding reply had the wrong number of vectors")
+        return vectors
+
+
+def fast_model(cfg: Config, client: httpx.Client | None = None) -> LocalModel:
+    """The model for quick jobs (hooks, gists): ``fast_model`` from the config, else the main one."""
+    return LocalModel(cfg, client=client, name=cfg.fast_model or cfg.model)

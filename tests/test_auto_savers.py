@@ -82,7 +82,8 @@ def test_post_tool_hook_command(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(bash("git log", big))))
     buf = io.StringIO()
     monkeypatch.setattr("sys.stdout", buf)
-    monkeypatch.setattr("inferni_token_saver.config.default_config_path", lambda: tmp_path / "none.toml")
+    (tmp_path / "cfg.toml").write_text("smart_squash = false\n", encoding="utf-8")   # no real model in tests
+    monkeypatch.setattr("inferni_token_saver.config.default_config_path", lambda: tmp_path / "cfg.toml")
     assert main(["--post-tool"]) == 0
     assert "updatedToolOutput" in buf.getvalue()
     assert json.loads((tmp_path / "savings.json").read_text())["tools"]["output_squash"]["uses"] == 1

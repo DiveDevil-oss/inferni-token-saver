@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0 (2026-12-09)
+
+More work for the local model, so Claude reads less. Every hook helper has a short time limit and falls back to
+the old behaviour, and anything the local model writes is marked as its own with the exact lines kept beside it.
+
+- **Gist on cut output** (`smart_squash`): the squasher puts the local model's 3-line reading (and likely cause
+  and fix on failures) on top of cut command output.
+- **`ask_output`**: ask about a parked (cut) output instead of reading it.
+- **Answer cache** (`cache_days`): the same question about unchanged text is answered from disk.
+- **`find_code`**: search a project by meaning with a local embedding model (`embed_model`, default
+  `nomic-embed-text`); incremental index per project.
+- **Read guard map** (`llm_outline`): big files with no code outline get a local-model section map, cached.
+- **`review_diff`**: local pre-check of a git diff for likely bugs, checked against the diff.
+- **`draft`**: local first drafts of commit messages, docstrings, test stubs and README text.
+- **Handoff writer** (`llm_handoff`): automatic handoffs open with the local model's summary and next steps.
+- **`fast_model`**: a smaller model for the quick hook jobs.
+
 ## 0.9.0 (2026-12-09)
 
 Everything below works on its own through Claude Code hooks: nobody has to remember to use it.
