@@ -194,6 +194,15 @@ def main(argv: list[str] | None = None) -> int:
                 from .notes import Savings
                 from .squash import make_gist, post_tool
                 data = json.load(sys.stdin)
+                if cfg.describe_screenshots:
+                    from .model import vision_model
+                    from .squash import describe_screenshots, make_describer
+                    shot, saved = describe_screenshots(data, make_describer(vision_model(cfg),
+                                                                            cfg.screenshot_seconds))
+                    if shot:
+                        print(json.dumps(shot))
+                        Savings(cfg.data_dir / "savings.json").record("screenshot_describe", saved, 0)
+                        return 0
                 gist = None
                 if cfg.smart_squash:
                     from .model import fast_model

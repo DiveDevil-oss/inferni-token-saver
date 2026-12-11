@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Documents:** `summarize_file` and `summarize_url` read PDFs, Word, PowerPoint, Excel, OpenDocument, EPUB and
+  saved web pages. Scanned PDF pages are read by the vision model (`scan_max_pages`). Extras: `[docs]`.
+- **Pictures:** new `describe_image`; pictures at a web address work too. `vision_model` setting.
+- **Web:** pages are cut to their main text with trafilatura (`clean_web`, extra `[web]`); pages that need
+  JavaScript open in a hidden Edge/Chrome (`render_js`, extra `[js]`).
+- **Read guard:** points PDFs, Office files and big pictures to the local model first (`doc_guard`).
+- **repo_map:** ranked map of a project's most-used functions within a token budget.
+- **delegate:** the local model does a mechanical job on files or a page.
+- **write_code** on a coding model (`code_model`), with **record_lesson**: corrections are saved and fed back
+  into later coding jobs.
+- **Screenshots** can reach Claude as text (`describe_screenshots`, off by default).
+
 - find_code: a short leftover at the end of a file (under 10 lines) joins the chunk before it, so a 1-line piece
   no longer ranks first. Old indexes are rebuilt once.
 - With `model = "auto"`, the main model no longer picks the small `fast_model` just because it was pulled last.

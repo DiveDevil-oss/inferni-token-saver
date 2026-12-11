@@ -223,3 +223,20 @@ def test_delegate_and_write_code_with_lessons(cfg, model, fake, root):
     assert out["code"] == "SHORT SUMMARY" and out["lessons_used"] == 1
     prompt = fake.prompts[-1]
     assert "never os.path" in prompt and "Don't: used os.path.join" in prompt and "RETRIES = 3" in prompt
+
+
+def test_screenshots_become_text():
+    import base64
+
+    from inferni_token_saver.squash import describe_screenshots
+    pic = base64.b64encode(_png(1280, 800, bytes(3), 0)[:64]).decode()
+    hook = {"tool_name": "mcp__Claude_Browser__computer", "tool_input": {"action": "screenshot"},
+            "tool_response": [{"type": "text", "text": "tab 1"}, {"type": "image", "data": pic,
+                                                                    "mimeType": "image/png"}]}
+    out, saved = describe_screenshots(hook, lambda raw: "Login page. Button 'Sign in' at 640,500")
+    blocks = out["hookSpecificOutput"]["updatedToolOutput"]
+    assert blocks[0]["text"] == "tab 1" and "Sign in" in blocks[1]["text"] and "1280x800" in blocks[1]["text"]
+    assert saved > 1000
+    assert describe_screenshots(hook, lambda raw: None) == (None, 0)          # model down: keep the picture
+    hook["tool_input"] = {"action": "left_click"}
+    assert describe_screenshots(hook, lambda raw: "x") == (None, 0)
