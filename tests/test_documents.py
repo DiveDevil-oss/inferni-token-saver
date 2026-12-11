@@ -198,3 +198,12 @@ def test_read_guard_points_documents_to_the_local_model(tmp_path):
     assert read_guard(hook, tmp_path / "g", 200, 8000, doc_guard=True) is None
     hook["tool_input"] = {"file_path": str(pdf)}
     assert read_guard(hook, tmp_path / "h", 200, 8000) is None                       # off by default here
+
+
+def test_repo_map_ranks_what_others_use(cfg, model, root):
+    (root / "core.py").write_text("def parse_order(x):\n    return x\n\n\nclass Store:\n    pass\n")
+    (root / "a.py").write_text("from core import parse_order, Store\n\ndef handler():\n    return parse_order(1)\n")
+    (root / "b.js").write_text("export function renderCart(items) {\n  return parseOrder(items)\n}\n")
+    out = call(cfg, model, "repo_map", {"folder": str(root), "question": "how is an order parsed"})
+    assert out["map"].startswith("core.py:") and "1  def parse_order(x)" in out["map"]
+    assert "renderCart" in out["map"] and out["files_scanned"] == 3

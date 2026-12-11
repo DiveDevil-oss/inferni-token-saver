@@ -334,6 +334,27 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
 
     @mcp.tool(annotations=ro)
     @tracked
+    def repo_map(
+        folder: Annotated[str, Field(description="Project folder")],
+        question: Annotated[str | None, Field(description="What you're working on, to rank what matters")] = None,
+        focus: Annotated[list[str] | None, Field(description="Files you're working on")] = None,
+        max_tokens: Annotated[int, Field(ge=200, le=8000)] = 1500,
+    ) -> dict[str, object]:
+        """Ranked map of a code project: its most-used functions and classes with line numbers, within a token
+        budget. See the structure without reading files; then read_lines the parts you need."""
+        from .repomap import repo_map as build_map
+        root = guard(files.resolve, folder, "dir")
+        found = list(files._walk(root, "*", 20_000))
+        focus_paths = [guard(files.resolve, f, "file") for f in focus or []]
+        out = build_map(found, root, question, focus_paths, max_tokens)
+        source = estimate_tokens(out.pop("source_chars"))
+        out = {"folder": str(root), **out}
+        out["savings"] = savings.record("repo_map", source, _out_tokens(out),
+                                        key=_key(root, [question, *(focus or [])], source))
+        return out
+
+    @mcp.tool(annotations=ro)
+    @tracked
     def describe_image(
         path: PathArg,
         question: Annotated[str | None, Field(description="What you want to know; empty = description")] = None,
