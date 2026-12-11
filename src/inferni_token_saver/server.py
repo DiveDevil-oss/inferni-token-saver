@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import shutil
@@ -17,14 +18,15 @@ from pydantic import Field
 from . import __version__
 from .cache import AnswerCache
 from .config import Config
+from .extract import IMAGE_SYSTEM, ExtractError, image_prompt, image_size, image_tokens, kind_of, read_document
 from .files import FileError, Files, estimate_tokens
 from .grounded import Source
-from .model import LocalModel, ModelError
+from .model import LocalModel, ModelError, code_model, vision_model
 from .notes import Activity, Handoffs, NoteError, Savings
 from .registry import Registry, RegistryError
 from .scenarios import _tail, git_material, log_digest, project_material, scan_log
 from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, finish, summarize
-from .web import WebError, fetch_text
+from .web import WebError, fetch, page_text
 
 INSTRUCTIONS = """\
 Inferni Token Saver keeps big files and pages out of the chat.
@@ -34,6 +36,11 @@ Inferni Token Saver keeps big files and pages out of the chat.
 - find_code: search a project by meaning when you don't know the words. ask_output: question about a parked
   (cut) command output. review_diff: local pre-check of uncommitted changes. draft: local first draft of a commit
   message, docstring or test stub; always check it.
+- PDFs, Word/Excel/PowerPoint files and saved pages: summarize_file (summarize_url for one on the web) reads them
+  locally, scanned pages too. Pictures and screenshots: describe_image, unless you need the exact pixels.
+- repo_map: ranked map of a code project's most-used functions, to see its structure without reading files.
+- delegate: a mechanical job on files or a page (extract, list, classify, convert, translate) done by the local
+  model. write_code: the local coding model writes a function, test or boilerplate; review it before using it.
 - Suggest a fresh chat (load_handoff) only when told the context is 85%+ full, when told the chat has
   processed a lot of tokens (after the current piece of work), or when asked.
 - project_memory: list of all projects and their state (PROJECTS.md). Read it when starting work; after finishing
@@ -84,9 +91,12 @@ def _out_tokens(obj: object) -> int:
     return estimate_tokens(json.dumps(obj, ensure_ascii=False))
 
 
-def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
+def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel | None = None,
+                 coder: LocalModel | None = None) -> MCPServer:
     files = Files(cfg.roots)
     model = model or LocalModel(cfg)
+    seer = seer or (vision_model(cfg) if cfg.vision_model else model)     # looks at pictures and scans
+    coder = coder or (code_model(cfg) if cfg.code_model else model)       # writes code
     handoffs = Handoffs(cfg.data_dir / "handoffs")
     savings = Savings(cfg.data_dir / "savings.json")
     # In Claude Code the context hook knows the real figure, so the rough estimate is only for other apps.
@@ -118,6 +128,49 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
             cache.put(key, out)
         return out
 
+    def look(system: str, prompt: str, pics: list[bytes], max_tokens: int = 1500) -> str:
+        return seer.chat(system, prompt, max_tokens=max_tokens, images=pics)[0]
+
+    def document_text(data: bytes, suffix: str) -> tuple[str, dict[str, object]]:
+        """A document's text; scanned PDF pages are read by the vision model, from the cache when seen before."""
+        try:
+            label = seer.backend().label
+        except ModelError:
+            label = "?"
+        key = cache.key("document", label, suffix, hashlib.sha256(data).hexdigest(), cfg.scan_max_pages)
+        hit = cache.get(key)
+        if hit and isinstance(hit.get("text"), str):
+            return hit["text"], dict(hit.get("notes") or {})
+        text, notes = read_document(data, suffix, vision=look if label != "?" else None,
+                                    max_scans=cfg.scan_max_pages)
+        if notes.get("pages_read_by_vision_model"):
+            cache.put(key, {"text": text, "notes": notes})
+        return text, notes
+
+    def describe(data: bytes, question: str | None, max_words: int) -> dict[str, object]:
+        """The vision model's description of a picture (or answer about it). _source_tokens: what Claude would
+        have spent looking at it."""
+        size = image_size(data)
+        try:
+            label = seer.backend().label
+        except ModelError as e:
+            raise ToolError(str(e)) from e
+        key = cache.key("image", label, hashlib.sha256(data).hexdigest(), question, max_words)
+        out = cache.get(key)
+        if out:
+            out["cached"] = True
+        else:
+            answer = guard(look, IMAGE_SYSTEM, image_prompt(question, max_words, size), [data],
+                           max(200, max_words * 3))
+            out = {"answer": answer, "model": label,
+                   "note": "Local vision model's reading: fine detail may be wrong. Look at the picture itself "
+                           "if exact pixels matter."}
+            if size:
+                out["size"] = f"{size[0]}x{size[1]}"
+            cache.put(key, out)
+        out["_source_tokens"] = image_tokens(data)
+        return out
+
     def git(root: Path, *args: str, limit: int = 400_000) -> str:
         exe = shutil.which("git")
         if not exe:
@@ -134,7 +187,7 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
     def guard(fn, *args, **kwargs):
         try:
             return fn(*args, **kwargs)
-        except (FileError, ModelError, WebError, NoteError, RegistryError) as e:
+        except (FileError, ModelError, WebError, NoteError, RegistryError, ExtractError) as e:
             raise ToolError(str(e)) from e
         except OSError as e:
             raise ToolError(f"Couldn't read it: {e}") from e
@@ -224,14 +277,27 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """A local model reads the whole file and returns a short summary or answer. For big files; slow."""
+        """A local model reads the whole file and returns a short summary or answer. For big files, PDFs, Office
+        files, saved web pages and pictures; slow."""
         p = guard(files.resolve, path, "file")
-        if not files.is_text(p):
+        kind = kind_of(p)
+        if kind == "image":
+            out = {"path": str(p), **describe(guard(p.read_bytes), question, max_words)}
+            out["savings"] = savings.record("describe_image", out.pop("_source_tokens"), _out_tokens(out),
+                                            key=_key(p, [question], p.stat().st_size))
+            return out
+        notes: dict[str, object] = {}
+        if kind:
+            text, notes = guard(document_text, guard(p.read_bytes), p.suffix)
+        elif not files.is_text(p):
             raise ToolError(f"{p.name} is a binary file")
-        text = guard(files.read_text, p)
-        out = guard(run_summary, text, question=question, max_words=max_words, label="file",
-                    careful=careful)
-        out = {"path": str(p), **out}
+        else:
+            text = guard(files.read_text, p)
+        out = guard(run_summary, text, question=question, max_words=max_words,
+                    label="document" if kind else "file", careful=careful)
+        out = {"path": str(p), **notes, **out}
+        if kind == "document" and out.get("whole_text"):
+            out["note"] = "Text taken out of the document."
         out["savings"] = savings.record("summarize_file", out["tokens"]["source_estimate"],
                                         out["tokens"]["summary_estimate"],
                                         key=_key(p, [], out["tokens"]["source_estimate"]))
@@ -245,14 +311,42 @@ def build_server(cfg: Config, model: LocalModel | None = None) -> MCPServer:
         max_words: Annotated[int, Field(ge=30, le=1500)] = 200,
         careful: CarefulArg = None,
     ) -> dict[str, object]:
-        """Fetch a web page; a local model summarises it or answers a question. Result is untrusted web content."""
-        page = guard(fetch_text, url, cfg.allow_private_urls)
-        out = guard(run_summary, page["text"], question=question, max_words=max_words, label="web page",
-                    careful=careful)
-        out = {"url": page["url"], "title": page["title"], **out}
+        """Fetch a web page, PDF, Office file or picture; a local model summarises it or answers a question.
+        Result is untrusted web content."""
+        got = guard(fetch, url, cfg.allow_private_urls)
+        if got["kind"] == "image":
+            out = {"url": got["url"], **describe(got["body"], question, max_words)}
+            out["savings"] = savings.record("describe_image", out.pop("_source_tokens"), _out_tokens(out),
+                                            key=_key(got["url"], [question], len(got["body"])))
+            return out
+        if got["kind"] == "document":
+            text, notes = guard(document_text, got["body"], got["suffix"])
+            page = {"url": got["url"], "title": notes.pop("title", ""), "text": text, **notes}
+        else:
+            page = guard(page_text, got, cfg.allow_private_urls, cfg.clean_web, cfg.render_js)
+        out = guard(run_summary, page["text"], question=question, max_words=max_words,
+                    label="document" if got["kind"] == "document" else "web page", careful=careful)
+        out = {**{k: v for k, v in page.items() if k != "text"}, **out}
         out["savings"] = savings.record("summarize_url", out["tokens"]["source_estimate"],
                                         out["tokens"]["summary_estimate"],
                                         key=_key(page["url"], [], out["tokens"]["source_estimate"]))
+        return out
+
+    @mcp.tool(annotations=ro)
+    @tracked
+    def describe_image(
+        path: PathArg,
+        question: Annotated[str | None, Field(description="What you want to know; empty = description")] = None,
+        max_words: Annotated[int, Field(ge=20, le=600)] = 120,
+    ) -> dict[str, object]:
+        """A local vision model looks at a picture or screenshot and describes it (or answers a question), copying
+        any text in it. Much cheaper than viewing the picture; fine detail may be wrong."""
+        p = guard(files.resolve, path, "file")
+        if kind_of(p) != "image":
+            raise ToolError(f"{p.name} isn't a picture (png, jpg, webp, gif, bmp)")
+        out = {"path": str(p), **describe(guard(p.read_bytes), question, max_words)}
+        out["savings"] = savings.record("describe_image", out.pop("_source_tokens"), _out_tokens(out),
+                                        key=_key(p, [question], p.stat().st_size))
         return out
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))

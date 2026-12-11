@@ -31,7 +31,8 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
          "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks",
          "fast_model", "embed_model", "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
-         "cache_days"}
+         "cache_days", "vision_model", "code_model", "clean_web", "render_js", "scan_max_pages",
+         "doc_guard", "describe_screenshots", "screenshot_seconds"}
 
 
 class ConfigError(ValueError):
@@ -93,6 +94,21 @@ class Config:
     llm_handoff: bool = True
     llm_outline: bool = True
     cache_days: int = 7
+    # Documents, pictures and the web. vision_model: the model that looks at pictures and scanned pages ("" = the
+    # main model; gemma4 can see). code_model: the model behind write_code ("" = the main model). clean_web: keep
+    # only a page's main text (needs trafilatura). render_js: pages that show nothing without JavaScript are
+    # opened in a hidden Edge/Chrome (needs playwright). scan_max_pages: scanned PDF pages read by the vision
+    # model per call. doc_guard: the read guard points PDFs, Office files and big pictures to summarize_file /
+    # describe_image first. describe_screenshots: browser screenshots reach Claude as the vision model's text
+    # description instead of the picture (off by default: Claude can't click by pixels from a description).
+    vision_model: str = ""
+    code_model: str = ""
+    clean_web: bool = True
+    render_js: bool = True
+    scan_max_pages: int = 10
+    doc_guard: bool = True
+    describe_screenshots: bool = False
+    screenshot_seconds: int = 30
     # Project memory: a folder whose subfolders are your projects. PROJECTS.md is kept up to date there. None = off.
     workspace: Path | None = None
     source: Path | None = None
@@ -145,7 +161,7 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(raw_roots, list) or not all(isinstance(r, str) and r for r in raw_roots):
             raise ConfigError('roots must be a list of folders, for example roots = ["C:/Users/me/projects"]')
         cfg.roots = [_path(r, base) for r in raw_roots]
-    for key in ("fast_model", "embed_model"):
+    for key in ("fast_model", "embed_model", "vision_model", "code_model"):
         if key in data:
             if not isinstance(data[key], str):
                 raise ConfigError(f"{key} must be text")
@@ -172,7 +188,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
               "new_chat_after_tokens": (int, 0, 10_000_000_000),
               "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000),
               "squash_max_chars": (int, 1000, 1_000_000), "smart_squash_seconds": (int, 1, 60),
-              "cache_days": (int, 0, 365)}
+              "cache_days": (int, 0, 365), "scan_max_pages": (int, 0, 500),
+              "screenshot_seconds": (int, 3, 120)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]
@@ -181,7 +198,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
                 raise ConfigError(f"{key} must be a number between {lo} and {hi}")
             setattr(cfg, key, kind(v))
     for key in ("check_answers", "auto_handoff", "read_guard", "approx_context_reminder", "squash", "terse",
-                "auto_handoff_hooks", "smart_squash", "llm_handoff", "llm_outline"):
+                "auto_handoff_hooks", "smart_squash", "llm_handoff", "llm_outline", "clean_web", "render_js",
+                "doc_guard", "describe_screenshots"):
         if key in data:
             if not isinstance(data[key], bool):
                 raise ConfigError(f"{key} must be true or false")

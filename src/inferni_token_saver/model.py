@@ -1,6 +1,7 @@
 """A free local model (Ollama or LM Studio) that does the heavy reading, so Claude only sees the short result."""
 from __future__ import annotations
 
+import base64
 import re
 import time
 from dataclasses import dataclass
@@ -78,9 +79,9 @@ class LocalModel:
                              "Searching and reading files still work without it.")
         for kind, url, names in found:
             usable = _usable(names)
-            fast = self.cfg.fast_model.strip()
-            if fast and wanted == "auto":  # "auto" picks the main model: the small one goes last
-                usable.sort(key=lambda n: n == fast or n.split(":")[0] == fast)
+            side = [m.strip() for m in (self.cfg.fast_model, self.cfg.code_model) if m.strip()]
+            if side and wanted == "auto":  # "auto" picks the main model: the small and coding ones go last
+                usable.sort(key=lambda n: any(n == m or n.split(":")[0] == m for m in side))
             if wanted != "auto":
                 match = next((n for n in names if n == wanted or n.split(":")[0] == wanted), None)
                 if match:
@@ -101,12 +102,21 @@ class LocalModel:
 
     # ------------------------------------------------------------ asking it
     def chat(self, system: str, user: str, max_tokens: int = 1024,
-             timeout: float | None = None) -> tuple[str, dict[str, int]]:
+             timeout: float | None = None, images: list[bytes] | None = None) -> tuple[str, dict[str, int]]:
         """Returns (answer, usage). usage has prompt/answer token counts when the backend reports them.
-        ``timeout`` (seconds) is for hooks, which must answer quickly or not at all."""
+        ``timeout`` (seconds) is for hooks, which must answer quickly or not at all. ``images`` (PNG/JPEG bytes)
+        need a model that can see (gemma3/gemma4, llava, qwen-vl...)."""
         b = self.backend()
         t = TIMEOUT_S if timeout is None else timeout
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        msgs: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        if images:
+            pics = [base64.b64encode(i).decode("ascii") for i in images]
+            if b.kind == "ollama":
+                msgs[-1]["images"] = pics
+            else:
+                msgs[-1]["content"] = [{"type": "text", "text": user}] + [
+                    {"type": "image_url", "image_url": {"url": f"data:{image_mime(i)};base64,{p}"}}
+                    for i, p in zip(images, pics, strict=True)]
         try:
             if b.kind == "ollama":
                 body = {"model": b.model, "messages": msgs, "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
@@ -132,7 +142,9 @@ class LocalModel:
         except httpx.TimeoutException as e:
             raise ModelError(f"{b.label} took too long to answer") from e
         except httpx.HTTPStatusError as e:
-            raise ModelError(f"{b.label} returned an error: {e.response.text[:300]}") from e
+            hint = (" (this model may not be able to see pictures: set vision_model in config.toml)"
+                    if images else "")
+            raise ModelError(f"{b.label} returned an error: {e.response.text[:300]}{hint}") from e
         except httpx.HTTPError as e:
             self._backend = None
             raise ModelError(f"Lost contact with {b.label}: {e}") from e
@@ -172,6 +184,28 @@ class LocalModel:
         if len(vectors) != len(texts):
             raise ModelError("The embedding reply had the wrong number of vectors")
         return vectors
+
+
+def image_mime(data: bytes) -> str:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return "application/octet-stream"
+
+
+def vision_model(cfg: Config, client: httpx.Client | None = None) -> LocalModel:
+    """The model that looks at pictures: ``vision_model`` from the config, else the main one."""
+    return LocalModel(cfg, client=client, name=cfg.vision_model or cfg.model)
+
+
+def code_model(cfg: Config, client: httpx.Client | None = None) -> LocalModel:
+    """The model that writes code: ``code_model`` from the config, else the main one."""
+    return LocalModel(cfg, client=client, name=cfg.code_model or cfg.model)
 
 
 def fast_model(cfg: Config, client: httpx.Client | None = None) -> LocalModel:

@@ -1,0 +1,180 @@
+import io
+import struct
+import zipfile
+import zlib
+
+import anyio
+import httpx
+import pytest
+from mcp.client import Client
+
+from inferni_token_saver.extract import (ExtractError, _png, _zip_text, image_size, image_tokens, kind_of,
+                                         read_document)
+from inferni_token_saver.server import build_server
+from inferni_token_saver.web import fetch, main_text
+
+pytest.importorskip("pypdfium2")
+
+
+def make_pdf(pages: list[str | None]) -> bytes:
+    """A small real PDF. A page given as None has no text (like a scan): just a filled box."""
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for text in pages:
+        stream = (f"BT /F1 18 Tf 72 720 Td ({text}) Tj ET" if text else "0 0 1 rg 100 100 200 200 re f").encode()
+        objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream.decode()}\nendstream")
+        content = len(objs)
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {content} 0 R "
+                    f"/Resources << /Font << /F1 3 0 R >> >> >>")
+        kids.append(f"{len(objs)} 0 R")
+    objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return out
+
+
+def make_zip(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, body in files.items():
+            z.writestr(name, body)
+    return buf.getvalue()
+
+
+PNG = _png(4, 3, bytes(4 * 3 * 3), 12)
+
+
+def test_kinds():
+    assert kind_of("a.PDF") == "document" and kind_of("b.docx") == "document"
+    assert kind_of("c.html") == "html" and kind_of("d.jpg") == "image" and kind_of("e.py") is None
+
+
+def test_pdf_text_pages():
+    text, notes = read_document(make_pdf(["Hello invoice 42", "Second page total 99"]), ".pdf")
+    assert "Hello invoice 42" in text and "Second page total 99" in text
+    assert "--- page 2 ---" in text and notes["pages"] == 2 and "scanned_pages" not in notes
+
+
+def test_scanned_pages_go_to_the_vision_model():
+    seen = []
+
+    def vision(system, prompt, pics):
+        seen.append(pics[0])
+        return "TRANSCRIBED SCAN"
+    text, notes = read_document(make_pdf(["Typed page here", None, None]), ".pdf", vision=vision, max_scans=1)
+    assert "Typed page here" in text and "TRANSCRIBED SCAN" in text
+    assert len(seen) == 1 and seen[0].startswith(b"\x89PNG") and image_size(seen[0])[0] > 100
+    assert notes["pages_read_by_vision_model"] == 1 and "1 scanned page(s) not read" in notes["scanned_pages_skipped"]
+
+
+def test_scan_without_vision_model_is_explained():
+    with pytest.raises(ExtractError, match="vision model"):
+        read_document(make_pdf([None]), ".pdf")
+
+
+def test_office_files_without_markitdown():
+    docx = make_zip({"word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Quarterly &amp; plan</w:t></w:r>"
+                                          "</w:p><w:p><w:r><w:t>Second para</w:t></w:r></w:p></w:body></w:document>"})
+    assert _zip_text(docx, ".docx").split() == ["Quarterly", "&", "plan", "Second", "para"]
+    pptx = make_zip({"ppt/slides/slide2.xml": "<a:p><a:t>Two</a:t></a:p>",
+                     "ppt/slides/slide10.xml": "<a:p><a:t>Ten</a:t></a:p>",
+                     "ppt/slides/slide1.xml": "<a:p><a:t>One</a:t></a:p>"})
+    t = _zip_text(pptx, ".pptx")
+    assert t.index("One") < t.index("Two") < t.index("Ten")
+    xlsx = make_zip({"xl/sharedStrings.xml": "<sst><si><t>Name</t></si><si><t>Bob</t></si></sst>",
+                     "xl/worksheets/sheet1.xml": '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c>'
+                                                 '<c r="B1"><v>5</v></c></row><row r="2"><c r="A2" t="s"><v>1</v>'
+                                                 '</c></row></sheetData>'})
+    assert "Name | 5" in _zip_text(xlsx, ".xlsx") and "Bob" in _zip_text(xlsx, ".xlsx")
+    with pytest.raises(ExtractError, match="damaged"):
+        _zip_text(b"not a zip", ".docx")
+
+
+def test_docx_through_read_document():
+    docx = make_zip({"[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+                                            'package/2006/content-types"/>',
+                     "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Hello from Word</w:t></w:r></w:p>"
+                                          "</w:body></w:document>"})
+    text, _ = read_document(docx, ".docx")
+    assert "Hello from Word" in text
+
+
+def test_image_sizes_and_tokens():
+    assert image_size(PNG) == (4, 3)
+    jpeg = b"\xff\xd8\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + b"\xff\xc0" + struct.pack(">HBHH", 17, 8, 600, 800) + bytes(8)
+    assert image_size(jpeg) == (800, 600)
+    assert image_tokens(_png(2000, 2000, bytes(3), 0)) == 1600 or image_tokens(PNG) == 1
+
+
+def test_main_text_keeps_the_article():
+    pytest.importorskip("trafilatura")
+    body = " ".join(["The river project finished early and under budget this spring."] * 12)
+    html = (f"<html><head><title>News</title></head><body><nav>Home About Contact Login</nav>"
+            f"<article><h1>River project</h1><p>{body}</p></article><footer>Cookie policy (c) 2026</footer>"
+            f"</body></html>")
+    title, text = main_text(html)
+    assert title == "News" and "river project finished" in text and "Cookie policy" not in text
+
+
+def test_fetch_knows_documents_and_pictures(monkeypatch):
+    monkeypatch.setattr("inferni_token_saver.web._check_host", lambda url, allow: None)
+    pdf = make_pdf(["web pdf"])
+
+    def handler(request):
+        if request.url.path.endswith(".pdf"):
+            return httpx.Response(200, headers={"content-type": "application/pdf"}, content=pdf)
+        if request.url.path.endswith(".bin"):
+            return httpx.Response(200, headers={"content-type": "text/plain"}, content=pdf)
+        return httpx.Response(200, headers={"content-type": "image/png"}, content=PNG)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    got = fetch("https://x.test/a.pdf", client=client)
+    assert got["kind"] == "document" and got["suffix"] == ".pdf" and got["body"] == pdf
+    assert fetch("https://x.test/a.bin", client=client)["suffix"] == ".pdf"
+    assert fetch("https://x.test/p", client=client)["kind"] == "image"
+
+
+def call(cfg, model, tool, args):
+    async def run():
+        async with Client(build_server(cfg, model)) as c:
+            return await c.call_tool(tool, args)
+    r = anyio.run(run)
+    assert not r.is_error, r.content[0].text
+    return r.structured_content or {}
+
+
+def test_summarize_file_reads_a_pdf_and_a_picture(cfg, model, fake, root):
+    (root / "report.pdf").write_bytes(make_pdf(["Budget is 1200 pounds"]))
+    out = call(cfg, model, "summarize_file", {"path": str(root / "report.pdf")})
+    assert "Budget is 1200 pounds" in str(out) and out["pages"] == 1
+    (root / "shot.png").write_bytes(PNG)
+    out = call(cfg, model, "summarize_file", {"path": str(root / "shot.png"), "question": "any error?"})
+    assert out["answer"] == "SHORT SUMMARY" and out["size"] == "4x3"
+    body = fake.bodies[-1]
+    assert body["messages"][-1]["images"] and "any error?" in body["messages"][-1]["content"]
+    out = call(cfg, model, "describe_image", {"path": str(root / "shot.png"), "question": "any error?",
+                                             "max_words": 200})
+    assert out.get("cached") is True
+
+
+def test_images_are_sent_the_openai_way(cfg):
+    from conftest import FakeOllama
+
+    from inferni_token_saver.model import LocalModel
+    fake = FakeOllama(lmstudio=True)
+    m = LocalModel(cfg, client=httpx.Client(transport=httpx.MockTransport(fake.handler)))
+    m.chat("sys", "look", images=[PNG])
+    content = fake.bodies[-1]["messages"][-1]["content"]
+    assert content[0] == {"type": "text", "text": "look"}
+    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_png_is_valid():
+    assert zlib.decompress(PNG[PNG.index(b"IDAT") + 4:PNG.index(b"IEND") - 8])[:1] == b"\x00"
