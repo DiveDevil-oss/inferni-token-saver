@@ -20,6 +20,7 @@ def _slug(title: str) -> str:
 
 
 KEEP_HANDOFFS = 50          # older notes are removed so the folder doesn't grow forever
+KEEP_AUTO = 15              # automatic notes (from hooks) have their own limit, so they never push out saved ones
 UPDATE_WITHIN_DAYS = 7       # saving under the same title within this time updates the note instead
 
 
@@ -57,8 +58,15 @@ class Handoffs:
         return {"saved": path.stem, "updated": existing is not None, "file": str(path),
                 "tip": "Start a new chat and say: continue from my handoff " + repr(title.strip())}
 
+    @staticmethod
+    def is_auto(path: Path) -> bool:
+        return path.stem.split("-", 2)[-1].startswith("auto-")
+
     def _prune(self) -> None:
-        for old in self._all()[KEEP_HANDOFFS:]:
+        notes = self._all()
+        auto = [p for p in notes if self.is_auto(p)]
+        own = [p for p in notes if not self.is_auto(p)]
+        for old in auto[KEEP_AUTO:] + own[KEEP_HANDOFFS:]:
             try:
                 old.unlink()
             except OSError:

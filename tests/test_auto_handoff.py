@@ -6,7 +6,7 @@ from mcp.client import Client
 from test_server import call, data
 
 from inferni_token_saver.config import Config
-from inferni_token_saver.notes import KEEP_HANDOFFS, Activity, Handoffs
+from inferni_token_saver.notes import KEEP_AUTO, KEEP_HANDOFFS, Activity, Handoffs
 from inferni_token_saver.server import build_server
 
 DAY = 86400
@@ -43,6 +43,17 @@ def test_old_notes_are_trimmed(tmp_path):
         h.save(f"Job {i}", "x", now=1_800_000_000 + i * 60)
     names = [n["title"] for n in h.list(limit=500)]
     assert len(names) == KEEP_HANDOFFS and "Job 0" not in names and f"Job {KEEP_HANDOFFS + 4}" in names
+
+
+def test_auto_notes_never_push_out_saved_ones(tmp_path):
+    h = Handoffs(tmp_path)
+    h.save("Review findings", "keep me", now=1_800_000_000)
+    for i in range(KEEP_AUTO + 30):
+        h.save(f"auto Lab {i:08x}", "x", now=1_800_000_100 + i * 60)
+    titles = [n["title"] for n in h.list(limit=500)]
+    assert "Review findings" in titles
+    assert sum(t.startswith("auto ") for t in titles) == KEEP_AUTO
+    assert f"auto Lab {KEEP_AUTO + 29:08x}" in titles and "auto Lab 00000000" not in titles
 
 
 def test_reminders_come_at_the_limit_and_then_at_twice_it():
