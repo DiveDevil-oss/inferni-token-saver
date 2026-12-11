@@ -57,6 +57,19 @@ def test_make_gist_uses_short_timeout_and_survives_errors(model, fake):
     assert make_gist(Broken(), 5)("x") is None
 
 
+def test_gist_model_never_sees_the_squashers_own_notes(tmp_path):
+    seen = []
+
+    class Spy:
+        def chat(self, system, user, **k):
+            seen.append(user)
+            return "ok", None
+    post_tool(bash(big_output()), tmp_path, 6000, gist=make_gist(Spy(), 5))
+    assert len(seen) == 1
+    assert "Inferni Token Saver" not in seen[0] and "Whole output" not in seen[0]
+    assert "\n...\n" in seen[0] and "E   AssertionError: 1 != 2" in seen[0]
+
+
 # ------------------------------------------------------------------ fast model (routing)
 
 def test_fast_model_is_used_when_set(tmp_path):
