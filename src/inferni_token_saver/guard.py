@@ -115,6 +115,39 @@ def _deny(reason: str) -> dict:
                                    "permissionDecisionReason": f"Inferni Token Saver: {reason}"}}
 
 
+DOC_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
+PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+PICTURE_MIN_TOKENS = 400    # small icons cost little to look at: let them through
+
+
+def _doc_check(path: Path, state: GuardState) -> dict | None:
+    """PDFs, Office files and big pictures: point to the local model first (repeat the call to read it anyway)."""
+    suffix = path.suffix.lower()
+    if suffix not in DOC_SUFFIXES | PICTURE_SUFFIXES or not path.is_file():
+        return None
+    key = f"doc:{path}"
+    if state.second_try(key):
+        return None
+    if suffix in PICTURE_SUFFIXES:
+        from .extract import image_tokens
+        try:
+            with open(path, "rb") as f:
+                cost = image_tokens(f.read(65536))
+        except OSError:
+            return None
+        if cost < PICTURE_MIN_TOKENS:
+            return None
+        state.deny(key, cost - 150)
+        return _deny(f"looking at {path.name} costs about {cost:,} tokens. describe_image has the local vision "
+                     f"model describe it (or answer a question about it) for about 150. Repeat the same call if "
+                     f"you need the exact pixels.")
+    pages = max(1, path.stat().st_size // 60_000)
+    state.deny(key, pages * 1500)
+    return _deny(f"{path.name} is a document. summarize_file reads it with the local model (scanned pages too) "
+                 f"and gives you only a summary or the answer to a question. Repeat the same call to read it "
+                 f"yourself anyway.")
+
+
 def _file_check(path: Path, state: GuardState, max_lines: int, call: str, mapper=None) -> dict | None:
     """Decision for reading `path` whole."""
     if path.suffix.lower() in SKIP_SUFFIXES or not path.is_file():
@@ -194,7 +227,7 @@ def _command_path(command: str, cwd: str) -> Path | None:
 
 
 def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars: int,
-               mapper=None) -> dict | None:
+               mapper=None, doc_guard: bool = False) -> dict | None:
     """The hook's answer for one tool call: a deny decision, or None to let it through."""
     tool = str(hook_input.get("tool_name") or "")
     args = hook_input.get("tool_input") or {}
@@ -202,7 +235,9 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
     out = None
 
     if tool == "Read":
-        if args.get("offset") is None and args.get("limit") is None and args.get("file_path"):
+        if doc_guard and args.get("file_path") and not args.get("pages"):
+            out = _doc_check(Path(args["file_path"]), state)
+        if out is None and args.get("offset") is None and args.get("limit") is None and args.get("file_path"):
             out = _file_check(Path(args["file_path"]), state, max_lines, "read", mapper)
     elif tool in ("Bash", "PowerShell"):
         path = _command_path(str(args.get("command") or ""), str(hook_input.get("cwd") or ""))

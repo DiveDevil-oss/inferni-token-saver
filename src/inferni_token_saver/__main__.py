@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
                     mapper = make_mapper(fast_model(cfg), AnswerCache(cfg.data_dir / "cache", cfg.cache_days),
                                          cfg.smart_squash_seconds)
                 out = read_guard(json.load(sys.stdin), cfg.data_dir / "guard", cfg.read_guard_lines,
-                                 cfg.page_text_max_chars, mapper=mapper)
+                                 cfg.page_text_max_chars, mapper=mapper, doc_guard=cfg.doc_guard)
                 if out:
                     print(json.dumps(out))
         except Exception as e:  # noqa: BLE001

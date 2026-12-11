@@ -178,3 +178,23 @@ def test_images_are_sent_the_openai_way(cfg):
 
 def test_png_is_valid():
     assert zlib.decompress(PNG[PNG.index(b"IDAT") + 4:PNG.index(b"IEND") - 8])[:1] == b"\x00"
+
+
+def test_read_guard_points_documents_to_the_local_model(tmp_path):
+    from inferni_token_saver.guard import read_guard
+    pdf = tmp_path / "big.pdf"
+    pdf.write_bytes(make_pdf(["x"]))
+    pic = tmp_path / "shot.png"
+    pic.write_bytes(_png(1200, 900, bytes(3), 0)[:64])     # header is enough for the size
+    icon = tmp_path / "icon.png"
+    icon.write_bytes(PNG)
+    hook = {"tool_name": "Read", "session_id": "s", "tool_input": {"file_path": str(pdf)}}
+    out = read_guard(hook, tmp_path / "g", 200, 8000, doc_guard=True)
+    assert "summarize_file" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert read_guard(hook, tmp_path / "g", 200, 8000, doc_guard=True) is None      # repeat goes through
+    hook["tool_input"] = {"file_path": str(pic)}
+    assert "describe_image" in str(read_guard(hook, tmp_path / "g", 200, 8000, doc_guard=True))
+    hook["tool_input"] = {"file_path": str(icon)}
+    assert read_guard(hook, tmp_path / "g", 200, 8000, doc_guard=True) is None
+    hook["tool_input"] = {"file_path": str(pdf)}
+    assert read_guard(hook, tmp_path / "h", 200, 8000) is None                       # off by default here
