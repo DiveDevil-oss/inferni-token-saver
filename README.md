@@ -109,11 +109,20 @@ wouldn't be cheaper.
 | `ask_output` | Ask a question about a command output the squasher cut and parked | Yes |
 | `review_diff` | Local pre-check of a git diff for likely bugs, checked against the diff lines | Yes |
 | `draft` | First draft of a commit message, docstring, test stub or README text, for Claude to check | Yes |
+| `repo_map` | Ranked map of a project's most-used functions and classes, within a token budget | No |
+| `describe_image` | Local vision model describes a picture or screenshot (file or web address) | Yes (vision model) |
+| `delegate` | Local model does a mechanical job on files or a page: extract, list, classify, convert, translate | Yes |
+| `write_code` | Local coding model writes a function, test or boilerplate for Claude to review | Yes (`code_model`) |
+| `record_lesson` | Saves a correction to the coding model's work; lessons are fed into later `write_code` jobs | No |
 
 Answers from the local model are cached by the exact text and question (`cache_days`, default 7): asking the same
 thing about an unchanged file, page or diff again costs nothing and takes no time. `find_code` needs an embedding
 model: `ollama pull nomic-embed-text` (or set `embed_model`). Its index is kept per project and only changed files
 are indexed again.
+
+`summarize_file` and `summarize_url` also read PDFs, Word, PowerPoint, Excel, OpenDocument, EPUB and saved
+pages (install the `[docs]` extra). Scanned pages and pictures go to `vision_model` ("" = the main model;
+gemma4 can see). `write_code` uses `code_model` ("" = the main model).
 
 Without a local model the search, read, log and handoff tools still work, so it's useful on any PC.
 

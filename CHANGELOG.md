@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-11)
 
 - **Documents:** `summarize_file` and `summarize_url` read PDFs, Word, PowerPoint, Excel, OpenDocument, EPUB and
   saved web pages. Scanned PDF pages are read by the vision model (`scan_max_pages`). Extras: `[docs]`.
