@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import re
 import struct
+import time
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -27,6 +28,7 @@ IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 DOCUMENTS = PDF | OFFICE
 SCAN_MIN_CHARS = 3          # a PDF page with less text than this is treated as a scan
 SCAN_SCALE = 1.5            # 108 dpi: readable for the vision model, small enough to be quick
+SCAN_TOTAL_SECONDS = 300   # stop reading scanned pages after this, so the tool call doesn't time out
 IMAGE_TOKEN_CAP = 1600      # Claude shrinks big pictures to about this many tokens
 
 
@@ -113,26 +115,35 @@ SCAN_SYSTEM = ("You transcribe a scanned page for another AI assistant. Write ou
 
 
 def read_pdf(data: bytes, vision: Callable[[str, str, list[bytes]], str] | None = None,
-             max_scans: int = 10) -> tuple[str, dict[str, object]]:
-    """(text, notes). Scanned pages are read by `vision(system, prompt, [png])` when given."""
+             max_scans: int = 10, max_seconds: float = SCAN_TOTAL_SECONDS,
+             clock: Callable[[], float] = time.monotonic) -> tuple[str, dict[str, object]]:
+    """(text, notes). Scanned pages are read by `vision(system, prompt, [png])` when given, one at a time, until
+    ``max_scans`` pages are read or ``max_seconds`` have gone by (so the tool call doesn't time out)."""
     pages = pdf_pages(data)
     scans = [i for i, t in enumerate(pages) if len(t.strip()) < SCAN_MIN_CHARS]
     notes: dict[str, object] = {"pages": len(pages)}
     if scans:
         notes["scanned_pages"] = len(scans)
         todo = scans[:max_scans] if vision else []
-        for i, pic in zip(todo, pdf_page_pictures(data, todo) if todo else [], strict=True):
+        start, done = clock(), 0
+        for i in todo:
+            if done and clock() - start > max_seconds:
+                notes["scan_time_limit"] = True
+                break
             try:
+                pic = pdf_page_pictures(data, [i])[0]
                 pages[i] = vision(SCAN_SYSTEM, f"Page {i + 1}. Transcribe it.", [pic])
             except Exception as e:  # noqa: BLE001 - one bad page shouldn't lose the rest
                 pages[i] = f"[page {i + 1} couldn't be read: {e}]"
-        if todo:
-            notes["pages_read_by_vision_model"] = len(todo)
-        skipped = len(scans) - len(todo)
+            done += 1
+        if done:
+            notes["pages_read_by_vision_model"] = done
+        skipped = len(scans) - done
         if skipped:
-            notes["scanned_pages_skipped"] = (
-                f"{skipped} scanned page(s) not read" + ("" if vision else " (no vision model)")
-                + (f"; scan_max_pages is {max_scans}" if vision else ""))
+            why = (" (no vision model)" if not vision
+                   else f"; time limit of {int(max_seconds)} s reached" if notes.get("scan_time_limit")
+                   else f"; scan_max_pages is {max_scans}")
+            notes["scanned_pages_skipped"] = f"{skipped} scanned page(s) not read{why}"
     text = "\n\n".join(f"--- page {i + 1} ---\n{t.strip()}" for i, t in enumerate(pages) if t.strip())
     return text, notes
 
@@ -213,7 +224,8 @@ def read_office(data: bytes, suffix: str) -> str:
     return _zip_text(data, suffix)
 
 
-def read_document(data: bytes, suffix: str, vision=None, max_scans: int = 10) -> tuple[str, dict[str, object]]:
+def read_document(data: bytes, suffix: str, vision=None, max_scans: int = 10,
+                  clean: bool = True) -> tuple[str, dict[str, object]]:
     """(text, notes) for a PDF, Office file, e-book or saved web page."""
     suffix = suffix.lower()
     if suffix in PDF:
@@ -222,7 +234,7 @@ def read_document(data: bytes, suffix: str, vision=None, max_scans: int = 10) ->
         text, notes = read_office(data, suffix), {}
     elif suffix in HTML:
         from .web import main_text
-        title, text = main_text(data.decode("utf-8", errors="replace"))
+        title, text = main_text(data.decode("utf-8", errors="replace"), clean=clean)
         notes = {"title": title} if title else {}
     else:
         raise ExtractError(f"Can't read {suffix} files")

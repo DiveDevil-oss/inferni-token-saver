@@ -93,7 +93,9 @@ DOC_TYPES = {"application/pdf": ".pdf", "application/msword": ".doc",
              "application/vnd.oasis.opendocument.spreadsheet": ".ods",
              "application/vnd.oasis.opendocument.presentation": ".odp"}
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
-JS_MIN_CHARS = 200      # less readable text than this from a page with scripts: try it in a real browser
+UNREADABLE = {".doc": ".docx"}     # recognised, but nothing here can read them
+JS_SETTLE_MS = 5000     # after "load", wait at most this long for a JavaScript page to go quiet
+JS_MIN_CHARS = 200    # less readable text than this from a page with scripts: try it in a real browser
 
 
 def _suffix_for(kind: str, url: str) -> str | None:
@@ -128,14 +130,17 @@ def fetch(url: str, allow_private: bool = False, client: httpx.Client | None = N
                 textual = not kind or any(k in kind for k in ("text/", "html", "xml", "json"))
                 if suffix is None and not textual:
                     raise WebError(f"That address isn't a web page, document or picture ({kind.split(';')[0]})")
+                if suffix in UNREADABLE:
+                    raise WebError(f"Old {suffix} files can't be read; save it as {UNREADABLE[suffix]} first")
                 limit = MAX_BYTES if suffix is None else MAX_DOC_BYTES
-                body = b""
+                buf = bytearray()           # bytearray: += on bytes copies the whole download every chunk
                 for chunk in r.iter_bytes():
-                    body += chunk
-                    if len(body) > limit:
+                    buf += chunk
+                    if len(buf) > limit:
                         if suffix is not None:
                             raise WebError(f"That file is over {limit // (1024 * 1024)} MB")
                         break
+                body = bytes(buf)
                 encoding = r.encoding or "utf-8"
         except httpx.HTTPError as e:
             raise WebError(f"Couldn't fetch {url}: {e}") from e
@@ -200,18 +205,29 @@ def render_html(url: str, allow_private: bool = False, timeout_s: float = 30.0) 
                     return route.continue_()
                 if not allow_private:
                     page.route("**/*", gate)
-                page.goto(url, wait_until="networkidle", timeout=timeout_s * 1000)
+                # "networkidle" never comes on pages with live connections (chat, analytics, ads): wait for
+                # "load", then give the scripts a few seconds to fill the page in
+                page.goto(url, wait_until="load", timeout=timeout_s * 1000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=JS_SETTLE_MS)
+                except Exception:  # noqa: BLE001 - still busy: take what's there
+                    pass
                 return page.content()
             finally:
                 browser.close()
     # playwright's sync API refuses to run inside an asyncio loop (the MCP server has one): use a thread
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
-        try:
-            return pool.submit(run).result(timeout=timeout_s + 30)
-        except WebError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            raise WebError(f"The hidden browser couldn't open {url}: {e}") from e
+    # (no "with": leaving it would wait for a stuck browser, so the time limit would do nothing)
+    pool = concurrent.futures.ThreadPoolExecutor(1)
+    try:
+        return pool.submit(run).result(timeout=timeout_s + 30)
+    except WebError:
+        raise
+    except concurrent.futures.TimeoutError as e:
+        raise WebError(f"The hidden browser took too long to open {url}") from e
+    except Exception as e:  # noqa: BLE001
+        raise WebError(f"The hidden browser couldn't open {url}: {e}") from e
+    finally:
+        pool.shutdown(wait=False)
 
 
 def fetch_text(url: str, allow_private: bool = False, client: httpx.Client | None = None, clean: bool = True,

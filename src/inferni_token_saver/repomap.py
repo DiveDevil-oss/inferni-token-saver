@@ -22,6 +22,7 @@ DEF = re.compile(
     r"(?:function\*?|class|interface|enum|struct|impl|trait|fn|func|def|type|module)\s+([A-Za-z_]\w*)"
     r"|^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>"
     r"|^\s*(?:public|private|protected|internal)\s+(?:static\s+)?[\w<>\[\],\s]+?\s+([A-Za-z_]\w*)\s*\(")
+CODE_GLOB = "*.{" + ",".join(sorted(s[1:] for s in CODE_SUFFIXES)) + "}"
 COMMON = {"self", "this", "None", "True", "False", "null", "true", "false", "return", "function", "const", "class",
           "def", "import", "from", "string", "number", "init", "main", "get", "set", "new", "run", "test"}
 
@@ -73,13 +74,13 @@ def _pagerank(nodes: list[str], edges: dict[str, Counter], bias: dict[str, float
 def repo_map(files: list[Path], root: Path, question: str | None = None, focus: list[Path] | None = None,
              max_tokens: int = 1500) -> dict[str, object]:
     texts: dict[str, str] = {}
-    for f in files[:MAX_FILES]:
-        if f.suffix.lower() in CODE_SUFFIXES:
-            try:
-                if f.stat().st_size <= MAX_FILE_BYTES:
-                    texts[f.relative_to(root).as_posix()] = f.read_text(encoding="utf-8", errors="replace")
-            except (OSError, ValueError):
-                continue
+    code = [f for f in files if f.suffix.lower() in CODE_SUFFIXES][:MAX_FILES]   # filter first, then cap
+    for f in code:
+        try:
+            if f.stat().st_size <= MAX_FILE_BYTES:
+                texts[f.relative_to(root).as_posix()] = f.read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
     defs = {rel: _defs(Path(rel), t) for rel, t in texts.items()}
     where: dict[str, set[str]] = defaultdict(set)
     for rel, ds in defs.items():

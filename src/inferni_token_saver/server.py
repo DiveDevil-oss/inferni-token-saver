@@ -28,6 +28,8 @@ from .scenarios import _tail, git_material, log_digest, project_material, scan_l
 from .summarize import CHARS_PER_TOKEN_SAFE, RESERVED_TOKENS, SYSTEM, Limits, finish, summarize
 from .web import WebError, fetch, page_text
 
+LOOK_SECONDS = 180.0    # one picture or scanned page; a slow PC needs a while, but not the 10 minutes text gets
+
 INSTRUCTIONS = """\
 Inferni Token Saver keeps big files and pages out of the chat.
 - Unseen file: file_info first. Find things with search_files, then read_lines. Big file or page: summarize_file /
@@ -129,7 +131,7 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
         return out
 
     def look(system: str, prompt: str, pics: list[bytes], max_tokens: int = 1500) -> str:
-        return seer.chat(system, prompt, max_tokens=max_tokens, images=pics)[0]
+        return seer.chat(system, prompt, max_tokens=max_tokens, images=pics, timeout=LOOK_SECONDS)[0]
 
     def document_text(data: bytes, suffix: str) -> tuple[str, dict[str, object]]:
         """A document's text; scanned PDF pages are read by the vision model, from the cache when seen before."""
@@ -137,13 +139,14 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
             label = seer.backend().label
         except ModelError:
             label = "?"
-        key = cache.key("document", label, suffix, hashlib.sha256(data).hexdigest(), cfg.scan_max_pages)
+        key = cache.key("document", label, suffix, hashlib.sha256(data).hexdigest(), cfg.scan_max_pages,
+                        cfg.clean_web)
         hit = cache.get(key)
         if hit and isinstance(hit.get("text"), str):
             return hit["text"], dict(hit.get("notes") or {})
         text, notes = read_document(data, suffix, vision=look if label != "?" else None,
-                                    max_scans=cfg.scan_max_pages)
-        if notes.get("pages_read_by_vision_model"):
+                                    max_scans=cfg.scan_max_pages, clean=cfg.clean_web)
+        if notes.get("pages_read_by_vision_model") and not notes.get("scan_time_limit"):
             cache.put(key, {"text": text, "notes": notes})
         return text, notes
 
@@ -342,9 +345,10 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
     ) -> dict[str, object]:
         """Ranked map of a code project: its most-used functions and classes with line numbers, within a token
         budget. See the structure without reading files; then read_lines the parts you need."""
+        from .repomap import CODE_GLOB, MAX_FILES
         from .repomap import repo_map as build_map
         root = guard(files.resolve, folder, "dir")
-        found = list(files._walk(root, "*", 20_000))
+        found = list(files._walk(root, CODE_GLOB, MAX_FILES))
         focus_paths = [guard(files.resolve, f, "file") for f in focus or []]
         out = build_map(found, root, question, focus_paths, max_tokens)
         source = estimate_tokens(out.pop("source_chars"))

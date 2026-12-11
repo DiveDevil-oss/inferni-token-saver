@@ -115,7 +115,7 @@ def _deny(reason: str) -> dict:
                                    "permissionDecisionReason": f"Inferni Token Saver: {reason}"}}
 
 
-DOC_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx"}
+DOC_SUFFIXES = {".pdf", ".docx", ".pptx", ".xlsx", ".xls", ".epub", ".odt", ".ods", ".odp"}   # as extract.OFFICE
 PICTURE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 PICTURE_MIN_TOKENS = 400    # small icons cost little to look at: let them through
 

@@ -240,3 +240,59 @@ def test_screenshots_become_text():
     assert describe_screenshots(hook, lambda raw: None) == (None, 0)          # model down: keep the picture
     hook["tool_input"] = {"action": "left_click"}
     assert describe_screenshots(hook, lambda raw: "x") == (None, 0)
+
+
+def test_scans_stop_at_the_time_limit():
+    from inferni_token_saver.extract import read_pdf
+    ticks = iter([0, 400, 400, 400])
+    text, notes = read_pdf(make_pdf([None, None, None]), vision=lambda s, p, pics: "READ", max_scans=10,
+                           max_seconds=300, clock=lambda: next(ticks))
+    assert notes["pages_read_by_vision_model"] == 1 and notes["scan_time_limit"] is True
+    assert "time limit" in notes["scanned_pages_skipped"] and text.count("READ") == 1
+
+
+def test_fetch_turns_down_old_word_files_and_reads_big_files(monkeypatch):
+    from inferni_token_saver.web import WebError
+    monkeypatch.setattr("inferni_token_saver.web._check_host", lambda url, allow: None)
+    big = b"%PDF-" + bytes(3 * 1024 * 1024)
+
+    def handler(request):
+        if request.url.path.endswith(".doc"):
+            return httpx.Response(200, headers={"content-type": "application/msword"}, content=b"x")
+        return httpx.Response(200, headers={"content-type": "application/pdf"}, content=big)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with pytest.raises(WebError, match=r"\.docx"):
+        fetch("https://x.test/a.doc", client=client)
+    assert fetch("https://x.test/big.pdf", client=client)["body"] == big
+
+
+def test_saved_page_follows_clean_web(monkeypatch):
+    seen = []
+    monkeypatch.setattr("inferni_token_saver.web.main_text",
+                        lambda html, url=None, clean=True: seen.append(clean) or ("", "page text"))
+    read_document(b"<html><body>x</body></html>", ".html")
+    read_document(b"<html><body>x</body></html>", ".html", clean=False)
+    assert seen == [True, False]
+
+
+def test_read_guard_covers_ebooks_and_opendocument(tmp_path):
+    from inferni_token_saver.guard import read_guard
+    for name in ("book.epub", "notes.odt"):
+        f = tmp_path / name
+        f.write_bytes(make_zip({"content.xml": "<text:p>x</text:p>"}))
+        hook = {"tool_name": "Read", "session_id": "s", "tool_input": {"file_path": str(f)}}
+        assert "summarize_file" in str(read_guard(hook, tmp_path / "g", 200, 8000, doc_guard=True))
+
+
+def test_repo_map_picks_code_before_the_file_cap(tmp_path, monkeypatch):
+    from inferni_token_saver import repomap
+    monkeypatch.setattr(repomap, "MAX_FILES", 2)
+    files = []
+    for i in range(5):
+        f = tmp_path / f"pic{i}.png"
+        f.write_bytes(PNG)
+        files.append(f)
+    code = tmp_path / "zz_main.py"
+    code.write_text("def important_thing():\n    return 1\n", encoding="utf-8")
+    out = repomap.repo_map(files + [code], tmp_path)
+    assert out["files_scanned"] == 1 and "important_thing" in out["map"]

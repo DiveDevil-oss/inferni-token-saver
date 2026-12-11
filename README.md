@@ -268,6 +268,16 @@ about the cut part with `ask_output`.
 }
 ```
 
+**Screenshots as text** (`describe_screenshots`, off by default): browser screenshots reach Claude as the vision
+model's description (text, buttons and their rough positions) instead of the picture. Claude can't click exact
+pixels from a description, so leave it off for fiddly clicking. It needs its own hook entry, with a timeout
+longer than `screenshot_seconds` (default 30), next to the one above:
+
+```json
+      { "matcher": "mcp__.*__(computer|screenshot|take_screenshot|preview_screenshot|browser_take_screenshot)",
+        "hooks": [ { "type": "command", "command": "inferni-token-saver --post-tool", "timeout": 45 } ] }
+```
+
 ### Chat start and end (Claude Code)
 
 - **Short answers** (`--session-hook`, SessionStart): Claude gets short-answer rules at the start of every chat
