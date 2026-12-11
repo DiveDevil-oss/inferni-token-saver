@@ -8,8 +8,7 @@ import httpx
 import pytest
 from mcp.client import Client
 
-from inferni_token_saver.extract import (ExtractError, _png, _zip_text, image_size, image_tokens, kind_of,
-                                         read_document)
+from inferni_token_saver.extract import ExtractError, _png, _zip_text, image_size, image_tokens, kind_of, read_document
 from inferni_token_saver.server import build_server
 from inferni_token_saver.web import fetch, main_text
 
@@ -109,7 +108,8 @@ def test_docx_through_read_document():
 
 def test_image_sizes_and_tokens():
     assert image_size(PNG) == (4, 3)
-    jpeg = b"\xff\xd8\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + b"\xff\xc0" + struct.pack(">HBHH", 17, 8, 600, 800) + bytes(8)
+    jpeg = (b"\xff\xd8\xff\xe0" + struct.pack(">H", 4) + b"\x00\x00" + b"\xff\xc0"
+            + struct.pack(">HBHH", 17, 8, 600, 800) + bytes(8))
     assert image_size(jpeg) == (800, 600)
     assert image_tokens(_png(2000, 2000, bytes(3), 0)) == 1600 or image_tokens(PNG) == 1
 
@@ -207,3 +207,19 @@ def test_repo_map_ranks_what_others_use(cfg, model, root):
     out = call(cfg, model, "repo_map", {"folder": str(root), "question": "how is an order parsed"})
     assert out["map"].startswith("core.py:") and "1  def parse_order(x)" in out["map"]
     assert "renderCart" in out["map"] and out["files_scanned"] == 3
+
+
+def test_delegate_and_write_code_with_lessons(cfg, model, fake, root):
+    cfg.embed_model = ""        # word matching, no embedding calls
+    (root / "conf.py").write_text("TIMEOUT = 5\nRETRIES = 3\n")
+    out = call(cfg, model, "delegate", {"task": "list the settings", "paths": [str(root / "conf.py")]})
+    assert out["result"] == "SHORT SUMMARY" and "TIMEOUT = 5" in fake.prompts[-1]
+    (root / "CLAUDE.md").write_text("Use pathlib, never os.path.")
+    out = call(cfg, model, "record_lesson", {"mistake": "used os.path.join for paths", "fix": "use pathlib Path",
+                                             "project_folder": str(root), "language": "python"})
+    assert out["lessons"] == 1
+    out = call(cfg, model, "write_code", {"task": "function that joins two paths", "project_folder": str(root),
+                                          "language": "python", "paths": [str(root / "conf.py")]})
+    assert out["code"] == "SHORT SUMMARY" and out["lessons_used"] == 1
+    prompt = fake.prompts[-1]
+    assert "never os.path" in prompt and "Don't: used os.path.join" in prompt and "RETRIES = 3" in prompt
