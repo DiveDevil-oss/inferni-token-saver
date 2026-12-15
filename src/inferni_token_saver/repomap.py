@@ -131,4 +131,5 @@ def repo_map(files: list[Path], root: Path, question: str | None = None, focus: 
     all_defs = sum(len(d) for d in defs.values())
     shown = sum(len(v) for v in chosen.values())
     return {"map": text, "files_scanned": len(texts), "definitions": all_defs, "shown": shown,
-            "source_chars": sum(len(t) for t in texts.values())}
+            # only the files on the map, about one ranged read each: nobody reads a whole project
+            "source_chars": sum(min(len(texts[f]), 16_000) for f in chosen)}

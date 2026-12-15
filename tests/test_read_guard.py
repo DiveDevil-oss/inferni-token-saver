@@ -84,8 +84,8 @@ def test_big_ranges_are_turned_down_once(tmp_path):
     out = guard(tmp_path, read)
     assert denied(out) and "430 lines" in out["hookSpecificOutput"]["permissionDecisionReason"]
     assert guard(tmp_path, read) is None
-    assert denied(guard(tmp_path, call("Read", file_path=str(big), offset=100)))
-    assert guard(tmp_path, call("Read", file_path=str(big), offset=850, limit=400)) is None   # only 51 lines left
+    assert denied(guard(tmp_path, call("Read", "s2", file_path=str(big), offset=100)))
+    assert guard(tmp_path, call("Read", "s3", file_path=str(big), offset=850, limit=400)) is None   # only 51 lines left
 
 
 def test_shell_reads_that_print_a_lot_are_turned_down_once(tmp_path):
@@ -95,13 +95,13 @@ def test_shell_reads_that_print_a_lot_are_turned_down_once(tmp_path):
                 f'cd "{folder}"; cat other.js; sed -n \'1,60p;100,160p\' big.js',
                 f'cd "{folder}"; head -n 300 big.js',
                 f'cd "{folder}"; sed -n \'500,$p\' big.js', f'cat "{other.as_posix()}" "{big.as_posix()}"'):
-        assert denied(guard(tmp_path, call("Bash", command=cmd))), cmd
-        assert guard(tmp_path, call("Bash", command=cmd)) is None, cmd
+        assert denied(guard(tmp_path, call("Bash", f"s{len(cmd)}", command=cmd))), cmd
+        assert guard(tmp_path, call("Bash", f"s{len(cmd)}", command=cmd)) is None, cmd
     for cmd in (f'cd "{folder}"; sed -n 100,180p big.js', f'cd "{folder}"; cat big.js | grep x',
                 f'cd "{folder}"; tail -50 big.js', f'cd "{folder}"; cat big.js > copy.js',
                 f'cd "{folder}"; tail big.js',
                 f'cd "{folder}"; sed -i s/a/b/ big.js', 'echo "cat big.js', "cat <<'EOF'\nhello\nEOF"):
-        assert guard(tmp_path, call("Bash", command=cmd)) is None, cmd
+        assert guard(tmp_path, call("Bash", f"t{len(cmd)}", command=cmd)) is None, cmd
 
 
 def test_command_path_parsing(tmp_path):
@@ -166,3 +166,30 @@ def test_session_usage_report(tmp_path):
     assert r["read_guard"] == {"turned_down": 3, "tokens_avoided": 9000}
     text = format_usage(r)
     assert "Tokens processed" in text and "browser computer" in text and "turned down 3" in text
+
+
+TS = "mcp__inferni-token-saver__"
+
+
+def test_reading_by_hand_stops_until_the_local_model_is_asked(tmp_path):
+    f = str(make(tmp_path, "big.py", 900))
+    assert guard(tmp_path, call(TS + "read_lines", path=f, start=1, count=150)) is None
+    more = call("Read", file_path=f, offset=200, limit=100)
+    assert denied(guard(tmp_path, more)) and denied(guard(tmp_path, more))  # repeating doesn't help
+    assert denied(guard(tmp_path, call("Bash", command=f"sed -n '1,100p' '{f}'")))
+    assert guard(tmp_path, call("Read", file_path=f, offset=300, limit=40)) is None  # lines to edit
+    assert guard(tmp_path, call(TS + "find_code", path=f, query="x")) is None
+    assert denied(guard(tmp_path, more))
+    assert guard(tmp_path, call(TS + "summarize_file", path=f)) is None
+    assert guard(tmp_path, more) is None
+
+
+def test_read_lines_follows_the_range_rule(tmp_path):
+    f = str(make(tmp_path, "big.py", 900))
+    assert denied(guard(tmp_path, call(TS + "read_lines", path=f, start=1, count=400)))
+
+
+def test_stuck_answers_lose_their_repeats():
+    from inferni_token_saver.summarize import drop_repeats
+    line = "* A Bash command that was previously turned down"
+    assert drop_repeats(f"{line} [L1]\n{line} [L2]\n* other") == f"{line} [L1]\n* other"

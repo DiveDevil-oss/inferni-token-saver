@@ -297,6 +297,42 @@ def _range_check(args: dict, state: GuardState, max_lines: int) -> dict | None:
         + (f"\nOutline (line numbers) to pick a range from:\n{mapping}" if mapping else ""))
 
 
+# Reading by hand is limited: after max_lines lines the local model must be asked before the next bigger read.
+FREE_READ_LINES = 40        # a read this small always passes: the exact lines before an edit
+LOCAL_READERS = {"summarize_file", "summarize_url", "summarize_project", "summarize_changes", "review_diff",
+                 "check_log", "ask_output", "delegate"}
+
+
+def _lines_asked(tool: str, args: dict, cwd: str) -> int:
+    """How many lines of text files this call would put in the chat (0 when it isn't a file read)."""
+    try:
+        if tool == "Bash":
+            return _shell_lines(str(args.get("command") or ""), cwd)
+        if tool != "Read" or not args.get("file_path"):
+            return 0
+        path = Path(args["file_path"])
+        if path.suffix.lower() in SKIP_SUFFIXES or not path.is_file():
+            return 0
+        first, limit = int(args.get("offset") or 1), int(args.get("limit") or 2000)
+        return max(0, min(limit, count_lines(path) - first + 1))
+    except (OSError, TypeError, ValueError):
+        return 0
+
+
+def _budget_check(lines: int, state: GuardState, max_lines: int) -> dict | None:
+    """Turned down every time, also when repeated, until the local model has been asked something."""
+    spent = state.data.get("by_hand", 0)
+    if lines <= FREE_READ_LINES or not spent or spent + lines <= max_lines:
+        return None
+    state.data["blocked"] += 1
+    state.data["blocked_tokens"] += lines * 10
+    return _deny(
+        f"{spent} lines read by hand since the local model was last asked, and this is {lines} more. Ask it now: "
+        f"summarize_file with a question (review_diff, check_log or summarize_changes for diffs and logs). That "
+        f"opens reading again. Up to {FREE_READ_LINES} lines always pass, for the exact lines to edit. Repeating "
+        f"this call does not help.")
+
+
 def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars: int,
                mapper=None, doc_guard: bool = False) -> dict | None:
     """The hook's answer for one tool call: a deny decision, or None to let it through."""
@@ -304,6 +340,25 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
     args = hook_input.get("tool_input") or {}
     state = GuardState(state_dir, str(hook_input.get("session_id") or ""))
     out = None
+    cwd = str(hook_input.get("cwd") or "")
+
+    if tool.startswith("mcp__") and "token-saver" in tool:
+        name = tool.rsplit("__", 1)[-1]
+        if name in LOCAL_READERS:
+            state.data["by_hand"] = 0
+            state.save()
+            return None
+        if name != "read_lines":
+            return None
+        # The same rules as Read: otherwise it is a way around them
+        tool = "Read"
+        args = {"file_path": args.get("path"), "offset": args.get("start") or 1, "limit": args.get("count") or 100}
+
+    lines_asked = _lines_asked(tool, args, cwd)
+    out = _budget_check(lines_asked, state, max_lines)
+    if out is not None:
+        state.save()
+        return out
 
     if tool == "Read":
         if doc_guard and args.get("file_path") and not args.get("pages"):
@@ -338,6 +393,8 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
                     f"less (summarize_url for a public page). Repeat the same call to read it all anyway.")
     else:
         return None
+    if out is None:
+        state.data["by_hand"] = state.data.get("by_hand", 0) + lines_asked
     state.save()
     return out
 

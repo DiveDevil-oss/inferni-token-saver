@@ -228,7 +228,7 @@ and any problem in the guard lets the call through. Turn it off with `read_guard
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Read|Bash|PowerShell|mcp__claude-in-chrome__get_page_text|mcp__Claude_Browser__get_page_text",
+      { "matcher": "Read|Bash|PowerShell|mcp__inferni-token-saver__.*|mcp__claude-in-chrome__get_page_text|mcp__Claude_Browser__get_page_text",
         "hooks": [ { "type": "command", "command": "inferni-token-saver --read-guard", "timeout": 10 } ] }
     ]
   }

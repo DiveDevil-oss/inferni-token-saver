@@ -152,13 +152,25 @@ def focus(lines: list[str], question: str, budget_chars: int) -> list[tuple[int,
     return merged
 
 
+def drop_repeats(answer: str) -> str:
+    """The answer without lines it already gave: a small model sometimes gets stuck on one line."""
+    seen, kept = set(), []
+    for line in answer.splitlines():
+        key = re.sub(r"\s*\[L[^\]]*\]|\W+", " ", line).strip().lower()
+        if len(key) > 20 and key in seen:
+            continue
+        seen.add(key)
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def ask(model: LocalModel, numbered: str, question: str | None, max_words: int, label: str) -> tuple[str, int]:
     """The model's answer, reading the text in one go or part by part. Returns (answer, parts read)."""
     parts = split_parts(numbered, model.cfg.context_tokens)[:MAX_PARTS]
     if len(parts) == 1:
         answer, _ = model.chat(SYSTEM, f"{_task(question, max_words)}\n\n<{label}>\n{parts[0]}\n</{label}>",
                                max_tokens=max(300, max_words * 4))
-        return answer, 1
+        return drop_repeats(answer), 1
     notes = []
     per_part = max(80, min(250, 2 * max_words // len(parts) + 60))
     for i, part in enumerate(parts, 1):
@@ -175,7 +187,7 @@ def ask(model: LocalModel, numbered: str, question: str | None, max_words: int, 
         f"These are notes taken from each part of a long {label}, in order, with the line numbers they came "
         f"from. Combine them into one answer and keep the line numbers. {_task(question, max_words)}\n\n"
         f"<notes>\n{joined}\n</notes>", max_tokens=max(300, max_words * 4))
-    return answer, len(parts)
+    return drop_repeats(answer), len(parts)
 
 
 def _matching_lines(src: Source, question: str, limit: int) -> list[int]:

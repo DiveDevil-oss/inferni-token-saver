@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0 (2026-12-15)
+- Read guard: after 200 lines read by hand, bigger reads are turned down until the local model is asked (`summarize_file` and friends). Repeating the call does not get past it; up to 40 lines always pass. `read_lines` now follows the same rules as Read (it was a way around them). The hook's matcher needs `mcp__inferni-token-saver__.*`.
+- repo_map counts only the files on the map as saved, not the whole project (two uses had claimed 829,000 tokens).
+- Local answers no longer repeat the same line over and over.
+
 ## 0.11.1 (2026-12-15)
 
 - **Fix:** projects in a workspace that is a link (junction) to another drive were refused by every tool. The
