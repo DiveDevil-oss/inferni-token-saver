@@ -172,7 +172,7 @@ def test_start_notes_terse_and_big_claude_md(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "CLAUDE.md").write_text("rule\n" * 300, encoding="utf-8")
     notes = start_notes({"cwd": ""}, True, home=tmp_path)
-    assert notes[0] == TERSE_RULES and "re-read with every reply" in notes[1]
+    assert notes[0] == TERSE_RULES and "re-read with every reply" in notes[2]
     assert start_notes({"cwd": ""}, False, home=tmp_path) == notes[1:]
     (tmp_path / ".claude" / "CLAUDE.md").write_text("short\n", encoding="utf-8")
     assert size_warnings("", home=tmp_path) == []

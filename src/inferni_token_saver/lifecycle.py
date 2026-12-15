@@ -16,6 +16,12 @@ from pathlib import Path
 TERSE_RULES = ("Inferni Token Saver answer rules: result first; no preamble, no recap of what was said, no "
                "restating the question, no filler or hedging; short sentences; keep code, commands, paths and "
                "errors exact. Replies cost more per token than reading, so every cut word counts.")
+READ_RULES = ("Inferni Token Saver reading rules, from the first step: unknown code: repo_map or "
+              "find_code; known words: Grep; then Read at most 200 lines with offset/limit. Don't read files with cat, "
+              "sed, head or tail in the shell. To understand a file, log, diff or page, ask the local model "
+              "(summarize_file, check_log, review_diff, summarize_url). Tools not loaded: ToolSearch "
+              "\"inferni-token-saver\". If one of its tools fails or refuses a path, fix or report that; don't "
+              "go back to reading whole files.")
 BIG_LINES = 120
 BIG_BYTES = 10_000
 USAGE_LOG = "usage_log.jsonl"
@@ -50,7 +56,7 @@ def size_warnings(cwd: str | None, home: Path | None = None) -> list[str]:
 
 
 def start_notes(hook_input: dict, terse: bool, home: Path | None = None) -> list[str]:
-    notes = [TERSE_RULES] if terse else []
+    notes = [TERSE_RULES, READ_RULES] if terse else [READ_RULES]
     return notes + size_warnings(str(hook_input.get("cwd") or ""), home)
 
 

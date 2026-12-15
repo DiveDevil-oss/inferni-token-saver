@@ -74,8 +74,34 @@ def test_whole_file_shell_commands(tmp_path):
     assert denied(out)
     assert guard(tmp_path, call("PowerShell", command=f"Get-Content {big}")) is None  # same file again: allowed
     # Limited or piped commands are fine
-    for cmd in (f'cat "{big}" | head', f'Get-Content "{big}" -Tail 20', f'cat -n "{big}"', "git status"):
+    for cmd in (f'cat "{big}" | head', f'Get-Content "{big}" -Tail 20', "git status"):
         assert guard(tmp_path, call("Bash", command=cmd)) is None
+
+
+def test_big_ranges_are_turned_down_once(tmp_path):
+    big = make(tmp_path, "big.js", 900)
+    read = call("Read", file_path=str(big), offset=100, limit=430)
+    out = guard(tmp_path, read)
+    assert denied(out) and "430 lines" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert guard(tmp_path, read) is None
+    assert denied(guard(tmp_path, call("Read", file_path=str(big), offset=100)))
+    assert guard(tmp_path, call("Read", file_path=str(big), offset=850, limit=400)) is None   # only 51 lines left
+
+
+def test_shell_reads_that_print_a_lot_are_turned_down_once(tmp_path):
+    big, other = make(tmp_path, "big.js", 900), make(tmp_path, "other.js", 150)
+    folder = tmp_path.as_posix()
+    for cmd in (f'cd "{folder}" && sed -n 100,450p big.js', f'cat -n "{big.as_posix()}"',
+                f'cd "{folder}"; cat other.js; sed -n \'1,60p;100,160p\' big.js',
+                f'cd "{folder}"; head -n 300 big.js',
+                f'cd "{folder}"; sed -n \'500,$p\' big.js', f'cat "{other.as_posix()}" "{big.as_posix()}"'):
+        assert denied(guard(tmp_path, call("Bash", command=cmd))), cmd
+        assert guard(tmp_path, call("Bash", command=cmd)) is None, cmd
+    for cmd in (f'cd "{folder}"; sed -n 100,180p big.js', f'cd "{folder}"; cat big.js | grep x',
+                f'cd "{folder}"; tail -50 big.js', f'cd "{folder}"; cat big.js > copy.js',
+                f'cd "{folder}"; tail big.js',
+                f'cd "{folder}"; sed -i s/a/b/ big.js', 'echo "cat big.js', "cat <<'EOF'\nhello\nEOF"):
+        assert guard(tmp_path, call("Bash", command=cmd)) is None, cmd
 
 
 def test_command_path_parsing(tmp_path):

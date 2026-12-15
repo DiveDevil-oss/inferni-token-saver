@@ -208,6 +208,11 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(data["workspace"], str) or not data["workspace"].strip():
             raise ConfigError("workspace must be a folder path")
         cfg.workspace = _path(data["workspace"], base)
+        # A workspace inside an allowed folder may really live elsewhere (a junction to another drive): paths are
+        # checked after resolving, so its real location has to be allowed too.
+        real = cfg.workspace.resolve()
+        if any(r == cfg.workspace or r in cfg.workspace.parents for r in cfg.roots) and real not in cfg.roots:
+            cfg.roots = [*cfg.roots, real]
     if "data_dir" in data:
         cfg.data_dir = _path(data["data_dir"], base)
     return cfg

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.1 (2026-12-15)
+
+- **Fix:** projects in a workspace that is a link (junction) to another drive were refused by every tool. The
+  workspace's real folder is now allowed when the link is inside an allowed folder.
+- **Read guard:** also turns down big ranges (`Read` with a limit over `read_guard_lines`) and shell commands
+  whose `cat`, `sed -n`, `head` and `tail` parts print more than that. Repeating the call still lets it through.
+- **Reading rules** are given to Claude at the start of every chat.
+
 ## 0.11.0 (2026-12-11)
 
 - **Documents:** `summarize_file` and `summarize_url` read PDFs, Word, PowerPoint, Excel, OpenDocument, EPUB and

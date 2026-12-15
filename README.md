@@ -214,12 +214,14 @@ file, or a browser's page text, it turns down:
 - **a big file read whole** (over `read_guard_lines`, default 200 lines): Claude is told to search it, read a
   range with offset/limit, or summarize it, and is given the file's **outline** (classes, functions or headings
   with their line numbers) so it can read the right range straight away;
+- **a big range** (a limit over `read_guard_lines`), or a shell command whose `cat`, `sed -n`, `head` and `tail`
+  parts print more lines than that;
 - **a file read again** in the same chat although it hasn't changed: it is already in the context;
 - **a file read again after a small change**: Claude gets only the changes (a diff) instead of the whole file;
 - **page text with no limit** or over `page_text_max_chars` (default 8000): use find, read_page or a limit.
 
 It is a nudge, not a wall: when Claude repeats a call the guard turned down, it goes through (for when it really
-needs the whole file, or the chat was summarized). Ranged reads, images, PDFs and anything else pass untouched,
+needs the whole file, or the chat was summarized). Small ranges, images, PDFs and anything else pass untouched,
 and any problem in the guard lets the call through. Turn it off with `read_guard = false`.
 
 ```json

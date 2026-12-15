@@ -150,3 +150,20 @@ def test_savings_repeat_of_same_source_counts_the_use_but_saves_nothing(tmp_path
     assert later["this_call"] == 2600          # after an hour it may no longer be in the chat
     r = s.report(today="2026-12-06")
     assert r["today"] == {"saved": 2600 * 3, "uses": 4}
+
+
+def test_workspace_that_lives_elsewhere_is_readable(tmp_path, monkeypatch):
+    """A workspace that is a junction to another drive: its real folder is allowed when the link's folder is."""
+    from pathlib import Path
+
+    from inferni_token_saver.config import load_config
+    home, real = tmp_path / "home", tmp_path / "drive" / "projects"
+    home.mkdir()
+    real.mkdir(parents=True)
+    link, plain = home / "projects", Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **k: real if self == link else plain(self, *a, **k))
+    conf = tmp_path / "config.toml"
+    conf.write_text(f'roots = ["{home.as_posix()}"]\nworkspace = "{link.as_posix()}"\n', encoding="utf-8")
+    assert load_config(conf).roots == [home, real]
+    conf.write_text(f'roots = ["{real.parent.as_posix()}"]\nworkspace = "{link.as_posix()}"\n', encoding="utf-8")
+    assert load_config(conf).roots == [real.parent]      # the link itself isn't in an allowed folder

@@ -6,6 +6,8 @@ guard makes the cheap way the default: ``inferni-token-saver --read-guard`` runs
 
 - a whole big file (more than ``read_guard_lines`` lines): search it, read a range, or summarize it instead,
   with the file's outline (classes, functions, headings and their lines) so Claude can pick the range at once;
+- a big range (Read with a large ``limit``), or a shell command whose ``cat``/``sed -n``/``head``/``tail`` parts
+  print more than that many lines between them;
 - a file read again in the same chat although it hasn't changed: it is already in the context;
 - a file read again after it changed, when the change is small: Claude gets just the changes (a diff);
 - page text with no limit or a limit over ``page_text_max_chars``.
@@ -205,7 +207,7 @@ def _command_path(command: str, cwd: str) -> Path | None:
     if not m:
         return None
     raw = m.group(2).strip()
-    if len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "\"'":
+    if len(raw) > 1 and raw[0] == raw[-1] and raw[0] in "\"'" and raw[0] not in raw[1:-1]:
         raw = raw[1:-1]  # one quoted path (keeps Windows backslashes as they are)
     elif "\\" in raw:
         if " " in raw:
@@ -226,6 +228,75 @@ def _command_path(command: str, cwd: str) -> Path | None:
     return p if p.is_absolute() else Path(cwd or ".") / p
 
 
+SEGMENT = re.compile(r"""(?:'[^']*'|"[^"]*"|[^;&\n'"])+""")    # one command of a chain; quotes kept whole
+SED_RANGE = re.compile(r"(\d+)(?:,(\d+|\$))?p")
+
+
+def _segment_lines(args: list[str], cwd: str) -> int:
+    """Lines one plain cat/sed -n/head/tail prints from files that exist; 0 for anything else."""
+    name, rest = args[0].lower(), args[1:]
+    files = [p for p in (_command_path(f'cat "{a}"', cwd) for a in rest if not a.startswith("-"))
+             if p and p.is_file() and p.suffix.lower() not in SKIP_SUFFIXES]
+    if not files:
+        return 0
+    if name == "cat":
+        return sum(count_lines(p) for p in files)
+    if name == "sed" and "-n" in rest:
+        total = count_lines(files[0])
+        printed = 0
+        for part in " ".join(a for a in rest if SED_RANGE.search(a)).replace(";", " ").split():
+            if m := SED_RANGE.fullmatch(part):
+                first = int(m[1])
+                last = total if m[2] == "$" else int(m[2] or first)
+                printed += max(0, min(last, total) - first + 1)
+        return printed
+    if name in ("head", "tail"):
+        m = re.search(r"(?:^|\s)-(?:n\s*)?(\d+)(?:\s|$)", " ".join(rest))
+        return sum(min(count_lines(p), int(m[1]) if m else 10) for p in files)
+    return 0
+
+
+def _shell_lines(command: str, cwd: str) -> int:
+    """Lines of files a Bash command prints with no filter. Parts with pipes, redirects or variables don't count."""
+    total = 0
+    for segment in SEGMENT.findall(command):
+        if any(c in segment for c in "|&><`") or "$(" in segment:
+            continue
+        try:
+            args = shlex.split(segment)
+        except ValueError:
+            continue
+        if len(args) == 2 and args[0] == "cd":
+            target = re.sub(r"^/([a-zA-Z])/", r"\1:/", args[1])
+            cwd = str(Path(cwd or ".") / Path(target).expanduser())
+        elif len(args) > 1:
+            total += _segment_lines(args, cwd)
+    return total
+
+
+def _range_check(args: dict, state: GuardState, max_lines: int) -> dict | None:
+    """Decision for a Read with offset/limit: a big range costs as much as a big file."""
+    path = Path(args["file_path"])
+    if path.suffix.lower() in SKIP_SUFFIXES or not path.is_file():
+        return None
+    try:
+        first, limit = int(args.get("offset") or 1), int(args.get("limit") or 2000)
+    except (TypeError, ValueError):
+        return None
+    total = count_lines(path)
+    lines = min(limit, total - first + 1)
+    key = f"range:{path}:{first}:{limit}"
+    if lines <= max_lines or state.second_try(key):
+        return None
+    state.deny(key, path.stat().st_size // 4 * lines // max(1, total))
+    from .outline import outline
+    mapping = outline(path)
+    return _deny(
+        f"that range of {path.name} is {lines:,} lines. Use Grep or find_code for the part you need and read at "
+        f"most {max_lines} lines, or ask summarize_file a question. If you need all of it, repeat the same call."
+        + (f"\nOutline (line numbers) to pick a range from:\n{mapping}" if mapping else ""))
+
+
 def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars: int,
                mapper=None, doc_guard: bool = False) -> dict | None:
     """The hook's answer for one tool call: a deny decision, or None to let it through."""
@@ -239,10 +310,22 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
             out = _doc_check(Path(args["file_path"]), state)
         if out is None and args.get("offset") is None and args.get("limit") is None and args.get("file_path"):
             out = _file_check(Path(args["file_path"]), state, max_lines, "read", mapper)
+        elif out is None and args.get("file_path"):
+            out = _range_check(args, state, max_lines)
     elif tool in ("Bash", "PowerShell"):
         path = _command_path(str(args.get("command") or ""), str(hook_input.get("cwd") or ""))
         if path is not None:
             out = _file_check(path, state, max_lines, "cmd", mapper)
+        elif tool == "Bash":
+            command = str(args.get("command") or "")
+            lines = _shell_lines(command, str(hook_input.get("cwd") or ""))
+            key = "shell:" + hashlib.sha1(command.encode()).hexdigest()
+            if lines > max_lines and not state.second_try(key):
+                state.deny(key, lines * 10)
+                out = _deny(
+                    f"this command prints about {lines:,} lines of files. Use Grep or find_code for the part you "
+                    f"need, then Read with offset/limit or read_lines (at most {max_lines} lines), or ask "
+                    f"summarize_file a question. If you need all of it, repeat the same command.")
     elif tool.startswith("mcp__") and tool.rsplit("__", 1)[-1] in PAGE_TEXT_TOOLS:
         limit = args.get("max_chars")
         if not isinstance(limit, int) or limit > page_max_chars:
