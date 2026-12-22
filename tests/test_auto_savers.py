@@ -1,6 +1,7 @@
 """Automatic savers: output squasher, change-only re-reads, outlines, session start/end hooks, real usage."""
 import io
 import json
+import os
 
 from inferni_token_saver.__main__ import main
 from inferni_token_saver.guard import read_guard
@@ -100,6 +101,8 @@ def test_reread_after_small_change_gets_only_the_diff(tmp_path):
     f.write_text("".join(f"x{i} = {i}\n" for i in range(100)), encoding="utf-8")
     assert read_guard(call(f), tmp_path / "g", 200, 8000) is None
     f.write_text(f.read_text(encoding="utf-8").replace("x50 = 50", "x50 = 'changed'"), encoding="utf-8")
+    later = f.stat().st_mtime + 1  # a fast disk writes both within the same millisecond
+    os.utime(f, (later, later))
     out = read_guard(call(f), tmp_path / "g", 200, 8000)
     reason = out["hookSpecificOutput"]["permissionDecisionReason"]
     assert "only the changes" in reason and "+x50 = 'changed'" in reason and "-x50 = 50" in reason
