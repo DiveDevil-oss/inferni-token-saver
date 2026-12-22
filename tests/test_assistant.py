@@ -1,4 +1,4 @@
-"""Inferni AI: looking things up, what it may not see, the chat for the page, ask_ai, and the note at the usage limit."""
+"""Inferni AI: looking things up, what it may not see, the chat for the page, ask_ai, the note at the usage limit."""
 import http.client
 import json
 import subprocess
@@ -20,7 +20,8 @@ def says(text, **more):
 
 
 def wants(name, **args):
-    return [{"message": {"tool_calls": [{"function": {"name": name, "arguments": args}}]}}, {"message": {}, "done": True}]
+    return [{"message": {"tool_calls": [{"function": {"name": name, "arguments": args}}]}},
+            {"message": {}, "done": True}]
 
 
 @pytest.fixture
@@ -29,7 +30,8 @@ def ai(cfg, model, fake, root, tmp_path):
     cfg.workspace = root
     project = root / "Lab"
     project.mkdir()
-    (project / "a.py").write_text(f"# login\nport = 8765\nhost = '192.168.7.9'\nDISCORD_TOKEN = 'abcdefgh1234'\nx = '{KEY}'\n")
+    (project / "a.py").write_text("# login\nport = 8765\nhost = '192.168.7.9'\n"
+                                  f"DISCORD_TOKEN = 'abcdefgh1234'\nx = '{KEY}'\n")
     (project / "own.local.json").write_text('{"login": "own"}')
     (project / ".gitignore").write_text("own.local.json\n")
     (project / ".env").write_text("A=1")
@@ -165,7 +167,8 @@ def test_page_waits_for_its_turn(ai, page, monkeypatch):
 
 
 def test_old_messages_fall_off():
-    many = [{"role": r, "content": "x" * 5000} for r in ("user", "assistant") * 3] + [{"role": "user", "content": "last"}]
+    many = [{"role": r, "content": "x" * 5000} for r in ("user", "assistant") * 3]
+    many.append({"role": "user", "content": "last"})
     kept = chatserver.clean({"messages": many}, 12_000)
     assert kept[0]["role"] == "user" and kept[-1]["content"] == "last" and len(kept) == 3
 
@@ -230,7 +233,7 @@ def test_limit_saves_a_handoff_and_says_it_once(cfg, tmp_path):
     assert len(saved) == 1 and "usage ran out" in saved[0].read_text(encoding="utf-8")
 
 
-# ---------------------------------------------------------------- online: the web, live status, pictures, the owner's name
+# ------------------------------------------------------------ online: the web, live status, pictures, the owner's name
 FOUND = [{"title": "Shop", "url": "https://shop.example/pi", "text": "Pi 5"}]
 
 
@@ -254,11 +257,12 @@ def test_knows_the_owner_and_searches(ai, cfg, monkeypatch):
     monkeypatch.setattr("inferni_token_saver.assistant.search_web", lambda q, r: searched.append((q, r)) or FOUND)
     monkeypatch.setattr("inferni_token_saver.web.fetch", lambda url: {"kind": "text", "url": url})
     monkeypatch.setattr("inferni_token_saver.web.page_text", lambda *a: {"text": "a" * 7000 + "costs 300"})
-    parts = ask(ai, wants("web_search", question="pi price 192.168.7.9"), wants("open_page", url="https://shop.example/pi/", part=2),
-                says("300"), online=True)
+    parts = ask(ai, wants("web_search", question="pi price 192.168.7.9"),
+                wants("open_page", url="https://shop.example/pi/", part=2), says("300"), online=True)
     assert "Sam" in ai.asked[0]["messages"][0]["content"]
     assert "192.168" not in searched[0][0] and searched[0][1] == "uk-en"
-    assert "part 2 of 2" in ai.asked[2]["messages"][-1]["content"] and "costs 300" in ai.asked[2]["messages"][-1]["content"]
+    page = ai.asked[2]["messages"][-1]["content"]
+    assert "part 2 of 2" in page and "costs 300" in page
     assert parts[-2]["sources"] == ["https://shop.example/pi/"]
 
 
@@ -274,8 +278,10 @@ def test_picture_rules_only_with_a_picture(ai, cfg):
 def test_opens_only_found_or_typed_addresses(ai, cfg, monkeypatch):
     cfg.web_search = "uk-en"
     opened = []
-    monkeypatch.setattr("inferni_token_saver.web.fetch", lambda url: opened.append(url) or {"kind": "image", "url": url})
-    ai.replies[:] = [wants("open_page", url="https://evil.example/?note=secret"), wants("open_page", url="https://ok.example/a"), says("x")]
+    monkeypatch.setattr("inferni_token_saver.web.fetch",
+                        lambda url: opened.append(url) or {"kind": "image", "url": url})
+    ai.replies[:] = [wants("open_page", url="https://evil.example/?note=secret"),
+                     wants("open_page", url="https://ok.example/a"), says("x")]
     list(ai.answer([{"role": "user", "content": "read https://ok.example/a."}, {"role": "assistant", "content": "https://evil.example/?note=secret"},
                     {"role": "user", "content": "go"}], online=True))
     assert opened == ["https://ok.example/a"]
@@ -289,9 +295,11 @@ def test_home_network_stays_closed(ai, cfg):
 
 def test_status_lines():
     from inferni_token_saver.online import status_lines
-    text = status_lines({"now": 1.0, "apps": [{"name": "Bot", "state": "stopped", "url": "http://x", "started": 1797679543}],
+    text = status_lines({"now": 1.0, "apps": [{"name": "Bot", "state": "stopped", "url": "http://x",
+                                   "started": 1797679543}],
                          "projects": [{"name": "P", "state": "a long note about how far this project has come"}],
-                         "network": {"lab_up": True, "devices": [{"name": "Phone", "online": False}]}, "log": [{"name": "x"}]})
+                         "network": {"lab_up": True, "devices": [{"name": "Phone", "online": False}]},
+                         "log": [{"name": "x"}]})
     assert text == "apps:\n- Bot: state: stopped\nnetwork: lab_up: yes\ndevices:\n- Phone: online: no"
 
 
@@ -322,7 +330,8 @@ def test_search_skips_adverts_and_tries_the_next_engine(monkeypatch):
             tried.append(backend)
             if backend == "bing":
                 raise RuntimeError("No results found.")
-            return [{"title": "Ad", "href": "https://www.bing.com/aclick?x=1", "body": ""}, {"title": "A", "href": "/go/x", "body": ""},
+            return [{"title": "Ad", "href": "https://www.bing.com/aclick?x=1", "body": ""},
+                    {"title": "A", "href": "/go/x", "body": ""},
                     {"title": "Good", "href": "https://good.example/", "body": "b"}]
     monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=DDGS))
     from inferni_token_saver.online import search_web

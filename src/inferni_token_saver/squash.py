@@ -192,8 +192,8 @@ _OWN_NOTES = re.compile(r"^(\.\.\. \[[\d,]+ lines cut by Inferni Token Saver\]|\
 def _for_gist(text: str) -> str:
     """Cut output without the squasher's own notes, which small models read as a failure."""
     text = _OWN_NOTES.sub(lambda m: "..." if m.group(0).startswith("...") else "", text)
-    return re.sub(r"^\[(\d+) of \d+ error/warning lines from the cut part:\]$", r"(error/warning lines from the cut part:)",
-                  text, flags=re.MULTILINE).strip()
+    return re.sub(r"^\[(\d+) of \d+ error/warning lines from the cut part:\]$",
+                  r"(error/warning lines from the cut part:)", text, flags=re.MULTILINE).strip()
 
 
 def make_gist(model, seconds: float) -> Callable[[str], str | None]:

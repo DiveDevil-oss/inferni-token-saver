@@ -172,7 +172,8 @@ def limit_reached(hook_input: dict, cfg, notify=None, now: float | None = None) 
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     mark.write_text(str(now))
     where = f" Open {cfg.ai_page}" if cfg.ai_page else ""
-    (notify or show_note)("Claude's usage ran out", f"Your work is saved. Inferni AI can help until Claude is back.{where}")
+    (notify or show_note)("Claude's usage ran out",
+                          f"Your work is saved. Inferni AI can help until Claude is back.{where}")
     return True
 
 

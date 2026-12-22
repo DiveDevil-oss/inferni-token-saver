@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-SPEC = importlib.util.spec_from_file_location("compare_models", Path(__file__).parents[1] / "evals" / "compare_models.py")
+SPEC = importlib.util.spec_from_file_location(
+    "compare_models", Path(__file__).parents[1] / "evals" / "compare_models.py")
 compare = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(compare)
 
@@ -114,7 +115,8 @@ class Cache:
 '''
 
 
-@pytest.mark.parametrize("answer, task", list(zip([CRON, CALC, DIFF, CACHE], compare.HARD_CODE)), ids=["cron", "calc", "diff", "cache"])
+@pytest.mark.parametrize("answer, task", list(zip([CRON, CALC, DIFF, CACHE], compare.HARD_CODE, strict=True)),
+                         ids=["cron", "calc", "diff", "cache"])
 def test_hard_tasks_are_fair(answer, task):
     assert compare.runs(f"Here it is:\n```python\n{answer}\n```", task[1])
     assert not compare.runs("```python\npass\n```", task[1])

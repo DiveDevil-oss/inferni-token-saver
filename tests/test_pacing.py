@@ -18,7 +18,11 @@ def test_search_with_braces_and_folders(tmp_path):
     (tmp_path / "sim" / "public" / "app.js").write_text("needle\n")
     (tmp_path / "sim" / "public" / "index.html").write_text("needle\n")
     f = Files([tmp_path])
-    hits = lambda glob: sorted(m["file"].replace("\\", "/") for m in f.search(str(tmp_path), "needle", glob=glob)["matches"])
+
+    def hits(glob):
+        found = f.search(str(tmp_path), "needle", glob=glob)["matches"]
+        return sorted(m["file"].replace("\\", "/") for m in found)
+
     assert hits("{server.js,index.html}") == ["sim/public/index.html", "sim/server.js"]
     assert hits("sim/public/*.js") == ["sim/public/app.js"]
     assert hits("**/*.html") == ["sim/public/index.html"]
@@ -27,11 +31,13 @@ def test_search_with_braces_and_folders(tmp_path):
 def _transcript(path, contexts):
     with path.open("w", encoding="utf-8") as f:
         for i, ctx in enumerate(contexts):
-            usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx - 10, "output_tokens": 50}
+            usage = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx - 10,
+                     "output_tokens": 50}
             line = {"type": "assistant", "message": {"id": f"m{i}", "usage": usage, "content": []}}
             f.write(json.dumps(line) + "\n")
             f.write(json.dumps(line) + "\n")  # the same reply logged twice (one line per content block) counts once
-        f.write(json.dumps({"type": "assistant", "isSidechain": True, "message": {"id": "sub", "usage": {"cache_read_input_tokens": 10**9}}}) + "\n")
+        side = {"id": "sub", "usage": {"cache_read_input_tokens": 10**9}}
+        f.write(json.dumps({"type": "assistant", "isSidechain": True, "message": side}) + "\n")
 
 
 def test_chat_cost(tmp_path):

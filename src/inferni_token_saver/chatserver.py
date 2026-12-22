@@ -113,7 +113,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "Not allowed."})
         if self.path != "/api/chat":
             return self.reply(404, {"error": "Not found."})
-        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":  # a web page can't send this unasked
+        # A web page can't send this type unasked
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
             return self.reply(415, {"error": "Not allowed."})
         try:
             size = int(self.headers.get("Content-Length") or 0)

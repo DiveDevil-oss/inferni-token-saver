@@ -330,7 +330,8 @@ def _budget_check(lines: int, state: GuardState, max_lines: int) -> dict | None:
     state.data["blocked_tokens"] += lines * 10
     return _deny(
         f"{spent} lines read by hand since the local model was last asked, and this is {lines} more. Ask it now: "
-        f"ask_ai for a question about the projects, summarize_file with a question (review_diff, check_log or summarize_changes for diffs and logs). That "
+        f"ask_ai for a question about the projects, summarize_file with a question "
+        f"(review_diff, check_log or summarize_changes for diffs and logs). That "
         f"opens reading again. Up to {FREE_READ_LINES} lines always pass, for the exact lines to edit. Repeating "
         f"this call does not help.")
 

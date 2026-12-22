@@ -140,10 +140,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--ask", metavar="QUESTION", help="ask Inferni AI about your projects, then exit")
     ap.add_argument("--chat", action="store_true", help="run Inferni AI's chat for a web page (port 8783)")
     ap.add_argument("--listen", default="127.0.0.1", help="--chat: address to listen on (default: this PC only)")
-    ap.add_argument("--allow", action="append", default=[], help="--chat: address of a computer that may ask (repeatable)")
+    ap.add_argument("--allow", action="append", default=[],
+                    help="--chat: address of a computer that may ask (repeatable)")
     ap.add_argument("--index", action="store_true",
                     help="bring the search database (projects, handoffs, notes) up to date, then exit")
-    ap.add_argument("--scan-projects", action="store_true", help="rescan the workspace and rewrite PROJECTS.md, then exit")
+    ap.add_argument("--scan-projects", action="store_true",
+                    help="rescan the workspace and rewrite PROJECTS.md, then exit")
     ap.add_argument("--usage", nargs="?", const="latest", metavar="TRANSCRIPT",
                     help="show where a Claude Code chat's tokens went (default: the latest chat), then exit")
     ap.add_argument("--version", action="version", version=f"inferni-token-saver {__version__}")

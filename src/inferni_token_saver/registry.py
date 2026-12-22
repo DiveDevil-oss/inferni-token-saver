@@ -234,7 +234,8 @@ def session_context(registry: Registry, max_chars: int = 6000) -> dict | None:
     text = registry.read()
     if len(text) > max_chars:
         text = text[:max_chars] + "\n...(cut; call project_memory for the rest)"
-    note = ("Inferni Token Saver project memory for " f"{registry.workspace} (as of {time.strftime('%Y-%m-%d %H:%M')}):\n"
+    note = ("Inferni Token Saver project memory for "
+            f"{registry.workspace} (as of {time.strftime('%Y-%m-%d %H:%M')}):\n"
             + text + "\nAfter finishing a piece of work on a project, call update_project with its status, "
             "current state and next steps.")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": note}}

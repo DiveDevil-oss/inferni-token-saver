@@ -105,7 +105,9 @@ def context_reminder(hook_input: dict, window: int, percent: int, budget: int = 
     share = round(100 * used / window)
     if share < percent:
         note = _cost_note(Path(path), budget, state_dir)
-        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}} if note else None
+        if not note:
+            return None
+        return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}
     note = (f"Inferni Token Saver: this chat's context is about {share}% full ({used:,} of {window:,} tokens). "
             "Save a handoff now with save_handoff (reuse the same title to update an earlier one), then, after "
             "answering, suggest in one line that the user continues in a fresh chat with load_handoff.")
