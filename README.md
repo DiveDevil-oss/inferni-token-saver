@@ -103,6 +103,7 @@ wouldn't be cheaper.
 | `save_handoff` / `list_handoffs` / `load_handoff` | Carry a long chat's progress into a fresh chat | No |
 | `check_log` | Errors in a log grouped by type, the latest traceback, and the likely cause and fix | Optional (for the explanation) |
 | `summarize_project` | Overview of a project folder from its README, config and entry points | Yes |
+| `ask_ai` | Answers a question about your projects: the local model does the searching and reading itself | Yes |
 | `summarize_changes` | What changed recently in a git project, including uncommitted work | Yes |
 | `token_savings` | Savings summary (today, last 7 days, all time, by tool and day) and local model status | No |
 | `find_code` | Search a project by meaning ("where is the guard re-pointed?"): files and line ranges to read | Yes (embedding model) |
@@ -301,18 +302,29 @@ longer than `screenshot_seconds` (default 30), next to the one above:
 - **Real usage** (`--end-hook`): each chat's real token use (from Claude Code's own records) goes into
   `usage_log.jsonl`; `token_savings` and `--savings` show the last 7 days next to the estimated savings.
   Turn both off with `auto_handoff_hooks = false`.
+- **Usage ran out** (`--limit-hook`, StopFailure with matcher `rate_limit`): the handoff is saved and a Windows
+  notification says that Inferni AI can help meanwhile. Set `ai_page` to name your own page in it.
 
 ```json
 {
   "hooks": {
     "PreCompact": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --compact-hook", "timeout": 30 } ] } ],
-    "SessionEnd": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --end-hook", "timeout": 30 } ] } ]
+    "SessionEnd": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --end-hook", "timeout": 30 } ] } ],
+    "StopFailure": [ { "matcher": "rate_limit", "hooks": [ { "type": "command", "command": "inferni-token-saver --limit-hook", "timeout": 60 } ] } ]
   }
 }
 ```
 
 Tip: set `"env": { "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet" }` in Claude Code's settings so helper agents that
 don't name a model use a cheaper one.
+
+### Inferni AI: when Claude's usage has run out
+
+`inferni-token-saver --ask "question"` answers in the terminal. `inferni-token-saver --chat` serves the same assistant
+to a web page of your own: POST `/api/chat` on `127.0.0.1:8783` with `{"messages": [...], "think": false}`; the answer
+comes as one JSON object per line (`looking`, `thinking`, `text`, `sources`, `done`). It has no login: put it behind a
+page that has one. `--listen ADDRESS --allow ADDRESS` lets one other computer ask. Needs Ollama and a model that can
+use tools, such as `gemma4:12b`. It reads only what the search database covers and changes nothing.
 
 ### Where a whole chat's tokens went
 
@@ -457,6 +469,7 @@ Any MCP app works: run `inferni-token-saver.exe` as a **stdio** server. For exam
 
 Everything is optional. Create an example with `inferni-token-saver --init`. It lives at
 `%APPDATA%\inferni-token-saver\config.toml` (Windows) or `~/.config/inferni-token-saver/config.toml`.
+A `config.toml` in the data folder (`~/.inferni-token-saver`) goes first: Windows tasks and Store apps all see that one.
 
 ```toml
 # Folders the AI may search and read. Default: your home folder.

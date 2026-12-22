@@ -131,6 +131,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="Claude Code PreCompact hook: save an automatic handoff before the chat is summarized")
     ap.add_argument("--end-hook", action="store_true",
                     help="Claude Code SessionEnd hook: save an automatic handoff and log the chat's real usage")
+    ap.add_argument("--limit-hook", action="store_true",
+                    help="Claude Code StopFailure hook (rate_limit): save a handoff and say the local AI can carry on")
+    ap.add_argument("--ask", metavar="QUESTION", help="ask Inferni AI about your projects, then exit")
+    ap.add_argument("--chat", action="store_true", help="run Inferni AI's chat for a web page (port 8783)")
+    ap.add_argument("--listen", default="127.0.0.1", help="--chat: address to listen on (default: this PC only)")
+    ap.add_argument("--allow", action="append", default=[], help="--chat: address of a computer that may ask (repeatable)")
     ap.add_argument("--index", action="store_true",
                     help="bring the search database (projects, handoffs, notes) up to date, then exit")
     ap.add_argument("--scan-projects", action="store_true", help="rescan the workspace and rewrite PROJECTS.md, then exit")
@@ -155,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         log(str(e))
         # Exit code 2 from a hook would block the user's message or the tool call
         hook = (args.context_hook or args.read_guard or args.project_hook or args.session_hook or args.post_tool
-                or args.compact_hook or args.end_hook)
+                or args.compact_hook or args.end_hook or args.limit_hook)
         return 0 if hook else 2
 
     if args.context_hook:
@@ -232,6 +238,39 @@ def main(argv: list[str] | None = None) -> int:
                     log_usage(data, cfg.data_dir)
         except Exception as e:  # noqa: BLE001
             log(f"{'compact' if args.compact_hook else 'end'} hook: {e}")
+        return 0
+
+    if args.limit_hook:
+        try:
+            from .lifecycle import limit_reached
+            limit_reached(json.load(sys.stdin), cfg)
+        except Exception as e:  # noqa: BLE001
+            log(f"limit hook: {e}")
+        return 0
+
+    if args.ask or args.chat:
+        from .assistant import Assistant
+        from .model import LocalModel, ModelError
+        assistant = Assistant(cfg, LocalModel(cfg))
+        if args.chat:
+            from .chatserver import PORT, make_server
+            server = make_server(assistant, args.listen, PORT, args.allow)
+            log(f"Inferni AI chat: http://{args.listen}:{PORT}")
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            return 0
+        try:
+            for part in assistant.answer([{"role": "user", "content": args.ask}]):
+                if part.get("text"):
+                    print(part["text"], end="", flush=True)
+                if part.get("sources"):
+                    print("\n\nFrom: " + "; ".join(part["sources"]), end="")
+        except ModelError as e:
+            log(str(e))
+            return 1
+        print()
         return 0
 
     if args.project_hook:

@@ -300,7 +300,7 @@ def _range_check(args: dict, state: GuardState, max_lines: int) -> dict | None:
 # Reading by hand is limited: after max_lines lines the local model must be asked before the next bigger read.
 FREE_READ_LINES = 40        # a read this small always passes: the exact lines before an edit
 LOCAL_READERS = {"summarize_file", "summarize_url", "summarize_project", "summarize_changes", "review_diff",
-                 "check_log", "ask_output", "delegate"}
+                 "check_log", "ask_output", "delegate", "ask_ai"}
 
 
 def _lines_asked(tool: str, args: dict, cwd: str) -> int:
@@ -328,7 +328,7 @@ def _budget_check(lines: int, state: GuardState, max_lines: int) -> dict | None:
     state.data["blocked_tokens"] += lines * 10
     return _deny(
         f"{spent} lines read by hand since the local model was last asked, and this is {lines} more. Ask it now: "
-        f"summarize_file with a question (review_diff, check_log or summarize_changes for diffs and logs). That "
+        f"ask_ai for a question about the projects, summarize_file with a question (review_diff, check_log or summarize_changes for diffs and logs). That "
         f"opens reading again. Up to {FREE_READ_LINES} lines always pass, for the exact lines to edit. Repeating "
         f"this call does not help.")
 

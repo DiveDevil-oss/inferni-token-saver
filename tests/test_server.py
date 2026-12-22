@@ -26,7 +26,7 @@ def test_tools_and_annotations(cfg, model):
     assert set(tools) == {"file_info", "search_files", "read_lines", "list_folder", "summarize_file",
                           "summarize_url", "save_handoff", "list_handoffs", "load_handoff", "token_savings",
                           "check_log", "summarize_project", "summarize_changes", "ask_output", "find_code",
-                          "find_anything",
+                          "find_anything", "ask_ai",
                           "review_diff", "draft", "describe_image", "repo_map", "delegate", "write_code",
                           "record_lesson"}
     assert all(t.annotations.read_only_hint for n, t in tools.items() if n not in ("save_handoff", "record_lesson"))

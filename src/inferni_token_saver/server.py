@@ -5,6 +5,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -32,6 +33,9 @@ LOOK_SECONDS = 180.0    # one picture or scanned page; a slow PC needs a while, 
 
 INSTRUCTIONS = """\
 Inferni Token Saver keeps big files and pages out of the chat.
+- Start with ask_ai for any question about the projects (where is X, how does Y work, what was decided, what is live):
+  the local model does the searching and reading, you get the answer and its places. Check with read_lines only the
+  lines you will change or that must be exact. Several questions: ask them in one go, before reading anything.
 - Unseen file: file_info first. Find things with search_files, then read_lines. Big file or page: summarize_file /
   summarize_url with a question; read it whole only if every line is needed.
 - check_log: why an app failed. summarize_project: what a project is. summarize_changes: what changed (git).
@@ -538,6 +542,46 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
         root = Path(out["project"])
         source = sum(min(whole_file_tokens(root / f), SEARCH_BASELINE_TOKENS) for f in hit)
         out["savings"] = savings.record("find_code", source, _out_tokens(out), key=_key(root, sorted(hit), query))
+        return out
+
+    @mcp.tool(annotations=ro)
+    @tracked
+    def ask_ai(
+        question: Annotated[str, Field(description="One question, with the names you already know")],
+        project: Annotated[str | None, Field(description="Project folder name, if it is about one")] = None,
+        think: Annotated[bool, Field(description="Slower, for hard questions")] = False,
+    ) -> dict[str, object]:
+        """Ask Inferni AI: the local model searches and reads the projects, handoffs, notes and git log by itself
+        and gives a short answer with its places. Use it before searching or reading by hand."""
+        from .assistant import CLAUDE_RULES, Assistant, with_places
+        material: list[str] = []
+        text, places = "", []
+        try:
+            ask = f"{question}\n(Project: {project})" if project else question
+            for part in Assistant(cfg, model).answer([{"role": "user", "content": ask}], think, CLAUDE_RULES,
+                                                     first_search=question, project=project or "", material=material):
+                if part.get("looking"):
+                    text = ""       # what it said before looking further is not the answer
+                text += part.get("text", "")
+                places = part.get("sources", places)
+        except ModelError as e:
+            raise ToolError(str(e)) from e
+        text = text.strip()
+        looked = with_places(material)
+        source = estimate_tokens("\n".join(material))
+        out: dict[str, object] = {"answer": text, "places": places}
+        if text and not re.match(r"\W*not found\b", text, re.IGNORECASE):
+            checked = finish(text, Source(looked), model, source_tokens=source,
+                             budget=limits.budget(source, careful=False), question=question, check=limits.check)
+            # Its [L12] counts lines of what it looked at; the exact lines carry their real place instead
+            out["answer"] = re.sub(r" ?\[L[\d, L-]+\]", "", str(checked["summary"]))
+            out.update({k: checked[k] for k in ("check", "unverified") if checked.get(k)})
+            lines = [re.sub(r"^\d+: ", "", x)[:200] for x in checked.get("evidence") or []]
+            if lines:
+                out["exact_lines"] = lines[:5]
+        if not out["answer"]:
+            raise ToolError("Inferni AI gave no answer. Ask it in other words, or use find_anything.")
+        out["savings"] = savings.record("ask_ai", source, _out_tokens(out))
         return out
 
     @mcp.tool(annotations=ro)

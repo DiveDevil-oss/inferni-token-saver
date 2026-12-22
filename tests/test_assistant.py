@@ -1,0 +1,210 @@
+"""Inferni AI: looking things up, what it may not see, the chat for the page, ask_ai, and the note at the usage limit."""
+import http.client
+import json
+import subprocess
+import threading
+
+import httpx
+import pytest
+from test_server import call, data
+
+from inferni_token_saver import chatserver, config
+from inferni_token_saver.assistant import REDACTED, Assistant, private, with_places
+from inferni_token_saver.lifecycle import limit_reached
+
+KEY = "Zx9" + "aB3dE5fG7h" * 4
+
+
+def says(text, **more):
+    return [{"message": {"content": text}}, {"message": {}, "done": True, "done_reason": "stop", **more}]
+
+
+def wants(name, **args):
+    return [{"message": {"tool_calls": [{"function": {"name": name, "arguments": args}}]}}, {"message": {}, "done": True}]
+
+
+@pytest.fixture
+def ai(cfg, model, fake, root, tmp_path):
+    """An assistant whose model gives the replies in ai.replies, one per round."""
+    cfg.workspace = root
+    project = root / "Lab"
+    project.mkdir()
+    (project / "a.py").write_text(f"# login\nport = 8765\nhost = '192.168.7.9'\nDISCORD_TOKEN = 'abcdefgh1234'\nx = '{KEY}'\n")
+    (project / "own.local.json").write_text('{"login": "own"}')
+    (project / ".gitignore").write_text("own.local.json\n")
+    (project / ".env").write_text("A=1")
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    (tmp_path / "outside.py").write_text("login = 1")
+    replies, asked = [], []
+
+    def handler(request):
+        if not str(request.url).endswith("/api/chat"):
+            return fake.handler(request)
+        asked.append(json.loads(request.content))
+        reply = replies.pop(0)
+        if isinstance(reply, int):
+            return httpx.Response(reply)
+        return httpx.Response(200, text="\n".join(json.dumps(x) for x in reply))
+    one = Assistant(cfg, model, httpx.Client(transport=httpx.MockTransport(handler)), tmp_path / "claude")
+    one.replies, one.asked = replies, asked
+    return one
+
+
+def ask(ai, *replies, **more):
+    ai.replies[:] = replies
+    return list(ai.answer([{"role": "user", "content": "hi"}], **more))
+
+
+def test_plain_answer_needs_no_look_up(ai):
+    assert ask(ai, says("hello")) == [{"text": "hello"}, {"done": True, "cut": False}]
+
+
+def test_looks_up_and_names_its_places(ai):
+    parts = ask(ai, wants("search", question="login"), says("8765"))
+    assert parts[0] == {"looking": "search: login"}
+    assert parts[-2]["sources"][0].startswith("Lab/a.py 1-")
+    told = ai.asked[1]["messages"][-1]
+    assert told["role"] == "tool" and "8765" in told["content"]
+    for secret in ("192.168.7.9", "abcdefgh1234", KEY, "own.local"):
+        assert secret not in json.dumps(ai.asked)
+
+
+def test_reads_only_what_search_covers(ai, root, tmp_path):
+    lab = root / "Lab"
+    assert "8765" in ai.look("read", {"path": str(lab / "a.py")}, {})
+    for path in (lab / ".env", lab / "own.local.json", tmp_path / "outside.py", lab / ".." / ".." / "outside.py",
+                 lab / "none.py", lab, lab / ".git" / "config"):
+        assert "can't be opened" in ai.look("read", {"path": str(path)}, {}), path
+    text = ai.look("read", {"path": str(lab / "a.py"), "start": "x"}, {})
+    assert REDACTED in text and "192.168" not in text and KEY not in text
+
+
+def test_strange_calls_do_no_harm(ai):
+    for name, args in (("read", {}), ("search", {}), ("run", {"x": 1}), ("changes", {"project": "../.."}),
+                       ("handoffs", {"name": "../../x"}), ("projects", {"project": "none"})):
+        assert isinstance(ai.look(name, args, {}), str)
+    parts = ask(ai, [{"message": {"tool_calls": [{"function": {"name": "read", "arguments": "x"}}, {}] * 3}},
+                     {"message": {}, "done": True}], says("ok"))
+    assert {"text": "ok"} in parts
+    assert [m["role"] for m in ai.asked[1]["messages"]].count("tool") == 6
+
+
+def test_stops_looking_after_a_while(ai):
+    parts = ask(ai, *[wants("projects")] * 6, says("done"))
+    assert parts[-1]["done"] and "tools" in ai.asked[5] and "tools" not in ai.asked[6]
+
+
+@pytest.mark.parametrize("text", ["10.0.0.5", "http://100.101.102.103:8781", "a.b@example.com", "main.tail1234.ts.net",
+                                  "00:1A:2b:3c:4d:5e", "fd7a:115c:a1e0::1", KEY, "0123456789abcdef" * 2])
+def test_private_hides(text):
+    assert REDACTED in private(f"see {text} here")
+
+
+@pytest.mark.parametrize("text", ["version 3.6.0", "127.0.0.1:8783", "at 16:05:33", "2026-12-22 10:04", "a6dc32c",
+                                  "test_find_anything_looks_in_projects_and_handoffs", "std::vector", "1-40, 41-80"])
+def test_private_leaves_normal_text(text):
+    assert private(text) == text
+
+
+@pytest.fixture
+def page(ai):
+    server = chatserver.make_server(ai, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def send(body, path="/api/chat", kind="application/json"):
+        connection = http.client.HTTPConnection(*server.server_address, timeout=10)
+        connection.request("POST", path, body if isinstance(body, bytes) else json.dumps(body), {"Content-Type": kind})
+        answer = connection.getresponse()
+        lines = [json.loads(x) for x in answer.read().splitlines()]
+        connection.close()
+        return answer.status, lines
+    send.handler = server.RequestHandlerClass
+    yield send
+    server.shutdown()
+    server.server_close()
+
+
+HELLO = {"messages": [{"role": "user", "content": "hi"}]}
+
+
+def test_page_gets_the_answer_in_parts(ai, page):
+    ai.replies[:] = [says("a")]
+    assert page(HELLO | {"think": True, "model": "other"}) == (200, [{"text": "a"}, {"done": True, "cut": False}])
+    assert ai.asked[0]["think"] is True and ai.asked[0]["model"] == "gemma4:12b"
+
+
+def test_page_refuses_wrong_requests(ai, page):
+    for body in (b"no", b"\xff\xfe", [], {}, {"messages": ["x"]}, {"messages": [{"role": "system", "content": "x"}]},
+                 {"messages": [{"role": "tool", "content": "x"}]}, {"messages": [{"role": "user", "content": " "}]}):
+        assert page(body)[0] == 400, body
+    assert page(HELLO, kind="text/plain")[0] == 415
+    assert page(HELLO, path="/x")[0] == 404
+    page.handler.allow = frozenset({"192.0.2.1"})
+    assert page(HELLO)[0] == 403
+    assert ai.asked == []
+
+
+def test_page_says_when_the_model_is_off_and_recovers(ai, page):
+    ai.replies[:] = [500]
+    assert "error" in page(HELLO)[1][-1]
+    ai.replies[:] = [says("a")[:1]]
+    assert [list(x) for x in page(HELLO)[1]] == [["text"], ["error"]]
+    ai.replies[:] = [says("a")]
+    assert page(HELLO)[1][-1]["done"]
+
+
+def test_page_waits_for_its_turn(ai, page, monkeypatch):
+    monkeypatch.setattr(chatserver, "WAIT_NOTE_SECONDS", 0.05)
+    page.handler.busy.lock.acquire()
+    threading.Timer(0.3, page.handler.busy.lock.release).start()
+    ai.replies[:] = [says("a")]
+    lines = page(HELLO)[1]
+    assert lines[0] == {"waiting": True} and lines[-1]["done"]
+    page.handler.busy.count = chatserver.MOST_WAITING + 1
+    assert page(HELLO)[0] == 503
+
+
+def test_old_messages_fall_off():
+    many = [{"role": r, "content": "x" * 5000} for r in ("user", "assistant") * 3] + [{"role": "user", "content": "last"}]
+    kept = chatserver.clean({"messages": many}, 12_000)
+    assert kept[0]["role"] == "user" and kept[-1]["content"] == "last" and len(kept) == 3
+
+
+def test_ask_ai_gives_claude_the_answer_only(cfg, model, ai, monkeypatch):
+    monkeypatch.setattr("inferni_token_saver.assistant.httpx.Client", lambda **k: ai.client)
+    ai.replies[:] = [[{"message": {"content": "Let me look."}}, *wants("read", path="x")], says("Port 8765")]
+    out = data(call(cfg, model, "ask_ai", {"question": "login port", "project": "Lab"}))
+    assert out["answer"] == "Port 8765" and out["places"]
+    assert [m["role"] for m in ai.asked[0]["messages"]] == ["system", "user", "assistant", "tool", "tool"]
+    assert "a.py" in ai.asked[0]["messages"][-1]["content"]
+
+
+def test_lines_keep_their_real_place():
+    lines = with_places(["E:\\x y\\hub.py (project, changed 2026-12-22):\n12: a\n13: b", "note"])
+    assert lines[1:] == ["hub.py:12: a", "hub.py:13: b", "note"]
+
+
+def test_hidden_keys_do_not_move_the_lines():
+    text = "a\n-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nb"
+    assert private(text).splitlines()[4] == "b" and "abc" not in private(text)
+
+
+def test_shared_config_goes_first(tmp_path, monkeypatch):
+    monkeypatch.setenv(config.ENV_DATA_DIR, str(tmp_path))
+    assert config.default_config_path().parent != tmp_path
+    (tmp_path / "config.toml").write_text("")
+    assert config.default_config_path() == tmp_path / "config.toml"
+
+
+def test_limit_saves_a_handoff_and_says_it_once(cfg, tmp_path):
+    cfg.llm_handoff, cfg.ai_page = False, "https://ai.example"
+    chat = tmp_path / "t.jsonl"
+    chat.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "fix the login page"}}) + "\n")
+    hook = {"error": "rate_limit", "transcript_path": str(chat), "session_id": "s1", "cwd": str(tmp_path)}
+    notes = []
+    assert limit_reached(hook, cfg, lambda *a: notes.append(a), now=10_000)
+    assert not limit_reached(hook, cfg, lambda *a: notes.append(a), now=10_100)
+    assert not limit_reached(hook | {"error": "server_error"}, cfg, lambda *a: notes.append(a), now=99_000)
+    assert len(notes) == 1 and "https://ai.example" in notes[0][1]
+    saved = list((cfg.data_dir / "handoffs").glob("*.md"))
+    assert len(saved) == 1 and "usage ran out" in saved[0].read_text(encoding="utf-8")

@@ -10,13 +10,17 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 TERSE_RULES = ("Inferni Token Saver answer rules: result first; no preamble, no recap of what was said, no "
                "restating the question, no filler or hedging; short sentences; keep code, commands, paths and "
                "errors exact. Replies cost more per token than reading, so every cut word counts.")
-READ_RULES = ("Inferni Token Saver reading rules, from the first step: unknown code: repo_map or "
+READ_RULES = ("Inferni Token Saver reading rules, from the first step: a question about the projects, "
+              "their code, state or history: ask_ai (it searches and reads for you). Unknown code: repo_map or "
               "find_code; known words: Grep; then Read at most 200 lines with offset/limit. Don't read files with cat, "
               "sed, head or tail in the shell. To understand a file, log, diff or page, ask the local model "
               "(summarize_file, check_log, review_diff, summarize_url). Tools not loaded: ToolSearch "
@@ -142,6 +146,47 @@ def auto_handoff(hook_input: dict, handoffs_dir: Path, why: str, writer=None) ->
     return Handoffs(handoffs_dir).save(f"auto {folder} {session}".strip(), summary,
                                        next_steps="Check the last request above was finished; carry on from there.",
                                        files=d["files"][-20:] or None)
+
+
+LIMIT_NOTE_SECONDS = 1800    # several chats can hit the limit at once: say it once
+
+
+def limit_reached(hook_input: dict, cfg, notify=None, now: float | None = None) -> bool:
+    """Claude's usage ran out in this chat: save where it was, and say that Inferni AI can carry on.
+    Returns whether the message was shown."""
+    if hook_input.get("error") not in (None, "rate_limit"):
+        return False
+    writer = None
+    if cfg.llm_handoff:
+        from .model import fast_model
+        writer = make_writer(fast_model(cfg), 40)
+    if cfg.auto_handoff_hooks:
+        auto_handoff(hook_input, cfg.data_dir / "handoffs", "Claude's usage ran out", writer=writer)
+    now = now or time.time()
+    mark = cfg.data_dir / "limit_note"
+    try:
+        if now - float(mark.read_text()) < LIMIT_NOTE_SECONDS:
+            return False
+    except (OSError, ValueError):
+        pass
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    mark.write_text(str(now))
+    where = f" Open {cfg.ai_page}" if cfg.ai_page else ""
+    (notify or show_note)("Claude's usage ran out", f"Your work is saved. Inferni AI can help until Claude is back.{where}")
+    return True
+
+
+def show_note(title: str, text: str) -> None:
+    """A Windows notification. The words go in through the environment, never as part of the command."""
+    if sys.platform != "win32":
+        return
+    script = ("Add-Type -AssemblyName System.Windows.Forms, System.Drawing;"
+              "$n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information;"
+              "$n.Visible = $true; $n.ShowBalloonTip(15000, $env:NOTE_TITLE, $env:NOTE_TEXT, 'Info');"
+              "Start-Sleep 15; $n.Dispose()")
+    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+                     env={**os.environ, "NOTE_TITLE": title, "NOTE_TEXT": text}, creationflags=0x08000000,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def log_usage(hook_input: dict, data_dir: Path, now: float | None = None) -> dict | None:

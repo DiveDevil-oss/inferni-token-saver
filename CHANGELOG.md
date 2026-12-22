@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0 (2026-12-22)
+- **`ask_ai`**: Claude asks one question, the local model searches and reads the projects, handoffs, notes and git log by itself, and gives a short checked answer with its places and the exact lines. None of the searching lands in the chat. Also in a terminal: `inferni-token-saver --ask "question"`.
+- **`--chat`**: the same assistant as a chat for a web page of your own, for when Claude's usage has run out. Read only; port 8783, this PC only unless `--listen` and `--allow` name one other computer.
+- **`--limit-hook`** (Claude Code StopFailure, `rate_limit`): when Claude's usage runs out, the chat's handoff is saved and a Windows notification says so once. `ai_page` in the config adds your page's address to it.
+- A `config.toml` in the data folder goes before the one in the settings folder, so Windows tasks see it too.
+- What the assistant reads: only files the search database covers. Secrets, keys, and network and mail addresses are taken out first.
+
 ## 0.13.0 (2026-12-22)
 - `find_code` and the lessons use `embeddinggemma` (right answer first in 10 of 12 test questions, `nomic-embed-text` 8). Run `ollama pull embeddinggemma`, or keep the old one with `embed_model = "nomic-embed-text"`.
 - **`find_anything`**: search all projects, handoffs, memory notes and rules at once.
