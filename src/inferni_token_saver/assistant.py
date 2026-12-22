@@ -59,6 +59,12 @@ STATUS_RULES = """
 - For what is running, stopped, online or offline right now, use live_status, again for each \
 question. Notes and handoffs are not live. Never name anything as up or down that live_status did not show."""
 
+PICTURE_RULES = """
+- For a picture: say what you see. Name a game, place, product or person as a fact only when a name or logo in the \
+picture, or something found nowhere else, proves it. Otherwise say "I'm not sure, my best guess is ..." with the \
+one or two things you really see that point to it. Always give a best guess for a game. Never make up a text or logo \
+that isn't there."""
+
 CLAUDE_RULES = """
 Claude is asking, to save reading it all itself. Give facts only: exact names, paths with line numbers, commands and \
 values. No introduction and no advice. When notes disagree, the project's state and the newest date win. If it isn't \
@@ -336,6 +342,11 @@ class Assistant:
         if online:
             pages = set().union(*(addresses(m["content"]) for m in messages if m["role"] == "user"))
             rules += (WEB_RULES if web else "") + (STATUS_RULES if status else "")
+            if any(m.get("images") for m in messages):
+                rules += PICTURE_RULES
+                if self.cfg.picture_games:
+                    rules += (f"\n- Game pictures from the owner are mostly from: {self.cfg.picture_games}. If the picture "
+                              "fits one of those, that is your best guess. If it doesn't fit, guess another game.")
             if self.cfg.owner_name:
                 rules += (f"\n- The owner is {self.cfg.owner_name}, the only one who uses this chat: you are always talking "
                           f"to {self.cfg.owner_name}. Use that name when you greet or address them.")

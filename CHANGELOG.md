@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.16.1 (2026-12-22)
+- Pictures in the chat: the model says so when it is not sure which game, place or product it sees, instead of naming one as a fact. **`picture_games`**: the games your pictures are mostly from, which it compares with first.
+
 ## 0.16.0 (2026-12-22)
 - **Inferni AI's chat can look online** (`web_search`, off by default, `search` extra): it searches the web and reads the pages. It opens only addresses its search gave or the owner typed, never the home network.
 - **Live status** (`status_url`): it can say what is running or down now, from a JSON page of your own.

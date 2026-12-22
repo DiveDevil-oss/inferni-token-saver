@@ -262,6 +262,15 @@ def test_knows_the_owner_and_searches(ai, cfg, monkeypatch):
     assert parts[-2]["sources"] == ["https://shop.example/pi/"]
 
 
+def test_picture_rules_only_with_a_picture(ai, cfg):
+    cfg.picture_games = "Game One"
+    for message, online in (({}, True), ({"images": ["x"]}, False), ({"images": ["x"]}, True)):
+        ai.replies[:] = [says("x")]
+        list(ai.answer([{"role": "user", "content": "which game?", **message}], online=online))
+    systems = [a["messages"][0]["content"] for a in ai.asked]
+    assert ["Game One" in s and "not sure" in s for s in systems] == [False, False, True]
+
+
 def test_opens_only_found_or_typed_addresses(ai, cfg, monkeypatch):
     cfg.web_search = "uk-en"
     opened = []
