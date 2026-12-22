@@ -149,6 +149,72 @@ def test_find_code_ranks_by_meaning_and_reindexes_only_changes(cfg, model, fake,
     assert again["results"][0]["file"] == "a.py" and again["indexed"]["updated_now"] == 0
 
 
+def test_embedding_models_get_their_own_prefixes(cfg):
+    sent = []
+
+    def handler(request):
+        if str(request.url).endswith("/api/tags"):
+            return httpx.Response(200, json={"models": [{"name": "gemma4:12b"}]})
+        if str(request.url).endswith("/api/embed"):
+            sent.extend(json.loads(request.content)["input"])
+            return httpx.Response(200, json={"embeddings": [[1.0]]})
+        raise httpx.ConnectError("closed")
+    m = LocalModel(cfg, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    m.embed(["a"], "embeddinggemma:latest", query=True)
+    m.embed(["a"], "embeddinggemma")
+    m.embed(["a"], "some-other-model", query=True)
+    assert sent == ["task: search result | query: a", "title: none | text: a", "a"]
+
+
+def test_lessons_are_embedded_again_after_a_change_of_model(tmp_path):
+    from inferni_token_saver.lessons import Lessons
+    path = tmp_path / "lessons.jsonl"
+    Lessons(path, lambda texts, query=False: [[1.0, 0.0] for _ in texts], "old").add("wrong", "right")
+    calls = []
+
+    def new(texts, query=False):
+        calls.append(query)
+        return [[0.0, 1.0] for _ in texts]
+    lessons = Lessons(path, new, "new")
+    found = lessons.closest("task")
+    assert found[0]["fix"] == "right" and "vector" not in found[0] and "embed_model" not in found[0]
+    assert calls == [False, True] and lessons.all()[0]["embed_model"] == "new"
+    lessons.closest("task")
+    assert calls == [False, True, True]     # only once
+
+
+def test_find_anything_looks_in_projects_and_handoffs(cfg, model, fake, root, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".claude" / "projects" / "x" / "memory").mkdir(parents=True)
+    (home / ".claude" / "projects" / "x" / "memory" / "m.md").write_text("a memory note about nothing much")
+    monkeypatch.setattr("pathlib.Path.home", lambda: home)
+    cfg.workspace = root
+    (root / "app").mkdir()
+    (root / "app" / "a.py").write_text("def spike():\n    # spike spike spike\n    return 1\n")
+    (root / "app" / ".env").write_text("login login login login login")
+    (cfg.data_dir / "handoffs").mkdir(parents=True)
+    (cfg.data_dir / "handoffs" / "h.md").write_text("login login, and password = hunter2hunter2")
+    out = data(call(cfg, model, "find_anything", {"query": "login"}))
+    first = out["results"][0]
+    assert first["from"] == "handoff" and "hunter2" not in first["text"]
+    assert not any(r["path"].endswith(".env") for r in out["results"])
+    assert any(r["from"] == "memory and rules" for r in out["results"])
+    out = data(call(cfg, model, "find_anything", {"query": "spike"}))
+    assert out["results"][0]["path"].endswith("a.py") and out["indexed"]["updated_now"] == 0
+
+
+def test_index_forgets_deleted_files_and_leaves_out_ignored_ones(cfg, model, fake, root):
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("login.json\n")
+    (root / "login.json").write_text('{"login": "login login login"}')
+    (root / "b.py").write_text("def login():\n    # login login\n    return 2\n")
+    names = [r["file"] for r in data(call(cfg, model, "find_code", {"path": str(root), "query": "login"}))["results"]]
+    assert "b.py" in names and "login.json" not in names
+    (root / "b.py").unlink()
+    names = [r["file"] for r in data(call(cfg, model, "find_code", {"path": str(root), "query": "login"}))["results"]]
+    assert "b.py" not in names
+
+
 def test_short_tail_joins_the_chunk_before_it():
     from inferni_token_saver.semantic import CHUNK_LINES, _chunks
     lines = [f"line number {i} with some text" for i in range(CHUNK_LINES + 1)]
@@ -168,7 +234,7 @@ def test_find_code_says_how_to_get_the_embedding_model(cfg, root):
     m = LocalModel(cfg, client=httpx.Client(transport=httpx.MockTransport(handler)))
     (root / "a.py").write_text("print('hello world, this is long enough')\n", encoding="utf-8")
     bad = call(cfg, m, "find_code", {"path": str(root), "query": "x"})
-    assert bad.is_error and "ollama pull nomic-embed-text" in bad.content[0].text
+    assert bad.is_error and "ollama pull embeddinggemma" in bad.content[0].text
 
 
 # ------------------------------------------------------------------ review_diff and draft

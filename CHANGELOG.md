@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0 (2026-12-22)
+- `find_code` and the lessons use `embeddinggemma` (right answer first in 10 of 12 test questions, `nomic-embed-text` 8). Run `ollama pull embeddinggemma`, or keep the old one with `embed_model = "nomic-embed-text"`.
+- **`find_anything`**: search all projects, handoffs, memory notes and rules at once.
+- One local database, `knowledge.db`, instead of a big file per project. It holds places and vectors, never the text. `--index` fills it; searches keep it up to date. Files that git ignores are left out. The old `index` folder is no longer used.
+- Questions and texts get the prefixes the embedding model was trained with. Each project's index is rebuilt once, at its next search.
+- Saved lessons are embedded again after a change of embedding model.
+
 ## 0.12.0 (2026-12-15)
 - Read guard: after 200 lines read by hand, bigger reads are turned down until the local model is asked (`summarize_file` and friends). Repeating the call does not get past it; up to 40 lines always pass. `read_lines` now follows the same rules as Read (it was a way around them). The hook's matcher needs `mcp__inferni-token-saver__.*`.
 - repo_map counts only the files on the map as saved, not the whole project (two uses had claimed 829,000 tokens).

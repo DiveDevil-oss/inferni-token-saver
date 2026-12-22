@@ -74,8 +74,8 @@ EXAMPLE_CONFIG = """\
 # llm_handoff = true
 # A smaller model for those quick jobs (empty = the main model), e.g. "gemma3:1b".
 # fast_model = ""
-# Embedding model for find_code (ollama pull nomic-embed-text), and how long answers are cached.
-# embed_model = "nomic-embed-text"
+# Embedding model for find_code (ollama pull embeddinggemma), and how long answers are cached.
+# embed_model = "embeddinggemma"
 # cache_days = 7
 
 # SessionStart hook: short-answer rules, and a warning when CLAUDE.md or MEMORY.md grow big.
@@ -131,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="Claude Code PreCompact hook: save an automatic handoff before the chat is summarized")
     ap.add_argument("--end-hook", action="store_true",
                     help="Claude Code SessionEnd hook: save an automatic handoff and log the chat's real usage")
+    ap.add_argument("--index", action="store_true",
+                    help="bring the search database (projects, handoffs, notes) up to date, then exit")
     ap.add_argument("--scan-projects", action="store_true", help="rescan the workspace and rewrite PROJECTS.md, then exit")
     ap.add_argument("--usage", nargs="?", const="latest", metavar="TRANSCRIPT",
                     help="show where a Claude Code chat's tokens went (default: the latest chat), then exit")
@@ -269,6 +271,15 @@ def main(argv: list[str] | None = None) -> int:
                                                      "additionalContext": "\n\n".join(notes)}}))
         return 0
 
+    if args.index:
+        from .files import Files
+        from .knowledge import all_sources
+        from .model import LocalModel
+        from .semantic import CodeIndex
+        cfg = load_config(args.config)
+        sources = all_sources(cfg.workspace, cfg.data_dir, Path.home() / ".claude")
+        print(CodeIndex(Files(cfg.roots), LocalModel(cfg), cfg.embed_model, cfg.data_dir).fill(sources, print))
+        return 0
     if args.scan_projects:
         from .registry import Registry
         if not cfg.workspace:

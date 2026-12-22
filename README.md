@@ -117,7 +117,8 @@ wouldn't be cheaper.
 
 Answers from the local model are cached by the exact text and question (`cache_days`, default 7): asking the same
 thing about an unchanged file, page or diff again costs nothing and takes no time. `find_code` needs an embedding
-model: `ollama pull nomic-embed-text` (or set `embed_model`). Its index is kept per project and only changed files
+model: `ollama pull embeddinggemma` (or set `embed_model`). `find_anything` asks the same question of every
+project, handoff and memory note at once. Its index is one local database and only changed files
 are indexed again.
 
 `summarize_file` and `summarize_url` also read PDFs, Word, PowerPoint, Excel, OpenDocument, EPUB and saved

@@ -14,6 +14,9 @@ TIMEOUT_S = 600.0          # a long file on a slow PC can take minutes
 PROBE_TIMEOUT_S = 2.0
 KEEP_ALIVE = "15m"          # keep the model on the graphics card between calls (Ollama's default is 5m)
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+# What an embedding model wants in front of a (question, text to be found). Without it, search is worse.
+EMBED_PREFIX = {"embeddinggemma": ("task: search result | query: ", "title: none | text: "),
+                "nomic-embed-text": ("search_query: ", "search_document: ")}
 _SKIP = ("embed", "embedding", "rerank", "whisper", "clip")
 
 
@@ -156,8 +159,11 @@ class LocalModel:
         return text, usage
 
     # ------------------------------------------------------------ embeddings (search by meaning)
-    def embed(self, texts: list[str], model_name: str) -> list[list[float]]:
-        """One vector per text, from an embedding model (Ollama or LM Studio)."""
+    def embed(self, texts: list[str], model_name: str, query: bool = False) -> list[list[float]]:
+        """One vector per text, from an embedding model (Ollama or LM Studio). query: the texts are questions,
+        not texts to be found."""
+        ask, tell = next((p for name, p in EMBED_PREFIX.items() if name in model_name.lower()), ("", ""))
+        texts = [(ask if query else tell) + t for t in texts]
         b = self.backend()
         try:
             if b.kind == "ollama":

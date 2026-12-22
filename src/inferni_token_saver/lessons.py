@@ -28,10 +28,11 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 class Lessons:
-    def __init__(self, path: Path, embed=None) -> None:
-        """embed: texts -> vectors (or None for word matching only)."""
+    def __init__(self, path: Path, embed=None, embed_model: str = "") -> None:
+        """embed: (texts, query=False) -> vectors (or None for word matching only)."""
         self.path = path
         self.embed = embed
+        self.embed_model = embed_model
 
     def all(self) -> list[dict]:
         try:
@@ -54,6 +55,7 @@ class Lessons:
         if self.embed:
             try:
                 item["vector"] = self.embed([f"{mistake}\n{fix}"])[0]
+                item["embed_model"] = self.embed_model
             except Exception:  # noqa: BLE001 - word matching still works
                 pass
         items = self.all()
@@ -61,10 +63,26 @@ class Lessons:
         if same:
             items.remove(same[0])
         items.append(item)
+        self._save(items)
+        return self._plain(item)
+
+    def _save(self, items: list[dict]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items[-MAX_LESSONS:]),
                              encoding="utf-8")
-        return {k: v for k, v in item.items() if k != "vector"}
+
+    @staticmethod
+    def _plain(item: dict) -> dict:
+        return {k: v for k, v in item.items() if k not in ("vector", "embed_model")}
+
+    def _refresh(self, items: list[dict]) -> None:
+        """Vectors of two models can't be compared: after a change of model, embed the old lessons again."""
+        old = [i for i in items if i.get("vector") and i.get("embed_model") != self.embed_model]
+        if old:
+            vectors = self.embed([f"{i['mistake']}\n{i['fix']}" for i in old])
+            for i, v in zip(old, vectors, strict=True):
+                i["vector"], i["embed_model"] = v, self.embed_model
+            self._save(items)
 
     def closest(self, task: str, project: str = "", limit: int = 6) -> list[dict]:
         items = self.all()
@@ -73,7 +91,8 @@ class Lessons:
         qvec = None
         if self.embed and any("vector" in i for i in items):
             try:
-                qvec = self.embed([task])[0]
+                self._refresh(items)
+                qvec = self.embed([task], query=True)[0]
             except Exception:  # noqa: BLE001
                 qvec = None
         words = _words(task)
@@ -88,7 +107,7 @@ class Lessons:
                 s *= 1.3
             scored.append((s, i))
         scored.sort(key=lambda t: -t[0])
-        return [{k: v for k, v in i.items() if k != "vector"} for s, i in scored[:limit] if s > 0]
+        return [self._plain(i) for s, i in scored[:limit] if s > 0]
 
 
 def lessons_prompt(items: list[dict]) -> str:

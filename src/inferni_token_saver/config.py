@@ -88,7 +88,7 @@ class Config:
     # model. llm_outline: the read guard asks the local model for a map of big files that have no code outline.
     # embed_model: for find_code (search by meaning). cache_days: how long local-model answers are reused.
     fast_model: str = ""
-    embed_model: str = "nomic-embed-text"
+    embed_model: str = "embeddinggemma"
     smart_squash: bool = True
     smart_squash_seconds: int = 6
     llm_handoff: bool = True

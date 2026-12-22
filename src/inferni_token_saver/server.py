@@ -532,13 +532,26 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
     ) -> dict[str, object]:
         """Search a project by meaning (local embedding model): file and line ranges to read. First run indexes."""
         from .semantic import CodeIndex
-        out = guard(CodeIndex(files, model, cfg.embed_model, cfg.data_dir / "index").search, path, query,
+        out = guard(CodeIndex(files, model, cfg.embed_model, cfg.data_dir).search, path, query,
                     max_results)
         hit = {r["file"] for r in out["results"]}
         root = Path(out["project"])
         source = sum(min(whole_file_tokens(root / f), SEARCH_BASELINE_TOKENS) for f in hit)
         out["savings"] = savings.record("find_code", source, _out_tokens(out), key=_key(root, sorted(hit), query))
         return out
+
+    @mcp.tool(annotations=ro)
+    @tracked
+    def find_anything(
+        query: Annotated[str, Field(description="What you're looking for, in plain words")],
+        max_results: Annotated[int, Field(ge=1, le=30)] = 8,
+    ) -> dict[str, object]:
+        """Search everything at once by meaning: all projects in the workspace, handoffs, memory notes and rules.
+        Use it when you don't know which project or note holds the answer."""
+        from .knowledge import all_sources
+        from .semantic import CodeIndex
+        sources = all_sources(cfg.workspace, cfg.data_dir, Path.home() / ".claude")
+        return guard(CodeIndex(files, model, cfg.embed_model, cfg.data_dir).search_all, sources, query, max_results)
 
     @mcp.tool(annotations=ro)
     @tracked
@@ -616,9 +629,9 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
     # ------------------------------------------------------------ handing jobs to the local models
     from .lessons import Lessons, lessons_prompt
 
-    def _embed(texts: list[str]) -> list[list[float]]:
-        return model.embed(texts, cfg.embed_model)
-    lessons = Lessons(cfg.data_dir / "lessons.jsonl", _embed if cfg.embed_model else None)
+    def _embed(texts: list[str], query: bool = False) -> list[list[float]]:
+        return model.embed(texts, cfg.embed_model, query=query)
+    lessons = Lessons(cfg.data_dir / "lessons.jsonl", _embed if cfg.embed_model else None, cfg.embed_model)
 
     def material_from(paths: list[str] | None, url: str | None, text: str | None) -> str:
         parts: list[str] = []
