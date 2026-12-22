@@ -138,20 +138,21 @@ def note_text() -> str:
     return "\n\n".join(parts)
 
 
-def post(path: str, body: dict, timeout: int = 240) -> dict:
+def post(path: str, body: dict, timeout: int = 400) -> dict:
     ask = urllib.request.Request(OLLAMA + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(ask, timeout=timeout) as answer:
         return json.load(answer)
 
 
 class Model:
-    def __init__(self, name: str, cpu: bool, think):
-        self.name, self.cpu, self.think = name, cpu, think
+    def __init__(self, name: str, cpu: bool, think, seed: int = 1):
+        self.name, self.cpu, self.think, self.seed = name, cpu, think, seed
         self.tokens = self.seconds = self.read = self.read_seconds = self.cut = 0
         self.thinks = "thinking" in post("/api/show", {"model": name}).get("capabilities", [])
 
     def ask(self, prompt: str, as_json: bool = False, most: int = 1500) -> str:
-        options = {"temperature": 0, "seed": 1, "num_ctx": 8192 if self.cpu else CONTEXT, "num_predict": most}
+        # No temperature here: each model runs with its own settings. At 0, thinking models repeat themselves without end.
+        options = {"seed": self.seed, "num_ctx": 8192 if self.cpu else CONTEXT, "num_predict": most}
         if self.cpu:
             options["num_gpu"] = 0
         body = {"model": self.name, "stream": False, "keep_alive": "5m", "options": options,
@@ -159,7 +160,7 @@ class Model:
         if self.thinks:
             body["think"] = self.think
             if self.think:
-                options["num_predict"] = most + 10000  # with 3000 a model that thinks long never got to its answer
+                options["num_predict"] = most + 14000  # with 3000 a model that thinks long never got to its answer
         if as_json:
             body["format"] = "json"
         got = post("/api/chat", body)
@@ -283,10 +284,11 @@ def gpu_share(name: str) -> int | None:
     return None
 
 
-def compare(name: str, cpu: bool, think, only=None) -> dict:
-    model, started = Model(name, cpu, think), time.time()
+def compare(name: str, cpu: bool, think, only=None, seed: int = 1) -> dict:
+    model, started = Model(name, cpu, think, seed), time.time()
     model.ask("Say hi.", most=5)  # loading is measured on its own
-    result = {"model": name, "cpu": cpu, "think": think if model.thinks else None, "load_s": round(time.time() - started, 1)}
+    result = {"model": name, "cpu": cpu, "think": think if model.thinks else None, "seed": seed,
+              "load_s": round(time.time() - started, 1)}
     model.tokens = model.seconds = model.read = model.read_seconds = model.cut = 0
     started = time.time()
     for test, run in TESTS.items():
@@ -345,12 +347,13 @@ def main():
     options.add_argument("--cpu", action="store_true", help="without the graphics card, with shorter texts")
     options.add_argument("--embed", action="store_true", help="compare embedding models")
     options.add_argument("--only", nargs="+", choices=list(TESTS), help="just these jobs (put it after the models)")
+    options.add_argument("--seed", type=int, default=1, help="another number = another try, to see how much is luck")
     options.add_argument("--think", default="off", choices=["off", "low", "on"], help="for models that can think")
     ask = options.parse_args()
     results = json.loads(RESULTS.read_text(encoding="utf-8")) if RESULTS.exists() else []
     for name in ask.models:
         try:
-            result = compare_embed(name) if ask.embed else compare(name, ask.cpu, {"off": False, "on": True}.get(ask.think, ask.think), ask.only)
+            result = compare_embed(name) if ask.embed else compare(name, ask.cpu, {"off": False, "on": True}.get(ask.think, ask.think), ask.only, ask.seed)
         except (OSError, KeyError, ValueError) as error:  # not installed, or Ollama gave no proper answer
             print(json.dumps({"model": name, "error": str(error)}), flush=True)
             continue
