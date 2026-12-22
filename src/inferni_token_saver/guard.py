@@ -25,6 +25,8 @@ import shlex
 import time
 from pathlib import Path
 
+from .usage import note_after_ask
+
 PAGE_TEXT_TOOLS = ("get_page_text",)
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb", ".svg"}
 WHOLE_FILE_COMMAND = re.compile(r"^\s*(cat|type|get-content|gc)\s+(.+?)\s*$", re.IGNORECASE)
@@ -346,7 +348,10 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
         name = tool.rsplit("__", 1)[-1]
         if name in LOCAL_READERS:
             state.data["by_hand"] = 0
+            state.data["after_ask"] = name == "ask_ai"
             state.save()
+            if name == "ask_ai":
+                note_after_ask(state_dir.parent)
             return None
         if name != "read_lines":
             return None
@@ -395,6 +400,9 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
         return None
     if out is None:
         state.data["by_hand"] = state.data.get("by_hand", 0) + lines_asked
+        if lines_asked and state.data.get("after_ask"):
+            note_after_ask(state_dir.parent, lines_asked, first=state.data["after_ask"] is True)
+            state.data["after_ask"] = "read"    # still counting, but this question has been counted as read after
     state.save()
     return out
 

@@ -179,6 +179,26 @@ def test_ask_ai_gives_claude_the_answer_only(cfg, model, ai, monkeypatch):
     assert "a.py" in ai.asked[0]["messages"][-1]["content"]
 
 
+def test_ask_ai_remembers_until_a_file_changes(cfg, model, ai, root, monkeypatch):
+    monkeypatch.setattr("inferni_token_saver.assistant.httpx.Client", lambda **k: ai.client)
+    question = {"question": "login port", "project": "Lab"}
+    ai.replies[:] = [says("Port 8765"), says("Port 9999")]
+    first = data(call(cfg, model, "ask_ai", question))
+    again = data(call(cfg, model, "ask_ai", question))
+    assert again["cached"] and "cached" not in first and again["answer"] == first["answer"] and len(ai.asked) == 1
+    (root / "Lab" / "a.py").write_text("# login\nport = 9999\n")
+    fresh = data(call(cfg, model, "ask_ai", question))
+    assert "cached" not in fresh and fresh["answer"] == "Port 9999" and len(ai.asked) == 2
+
+
+def test_an_answer_cut_short_is_not_remembered(cfg, model, ai, monkeypatch):
+    monkeypatch.setattr("inferni_token_saver.assistant.httpx.Client", lambda **k: ai.client)
+    cut = [{"message": {"content": "Port 87"}}, {"message": {}, "done": True, "done_reason": "length"}]
+    ai.replies[:] = [cut, says("Port 8765")]
+    data(call(cfg, model, "ask_ai", {"question": "login port", "project": "Lab"}))
+    assert data(call(cfg, model, "ask_ai", {"question": "login port", "project": "Lab"}))["answer"] == "Port 8765"
+
+
 def test_lines_keep_their_real_place():
     lines = with_places(["E:\\x y\\hub.py (project, changed 2026-12-22):\n12: a\n13: b", "note"])
     assert lines[1:] == ["hub.py:12: a", "hub.py:13: b", "note"]

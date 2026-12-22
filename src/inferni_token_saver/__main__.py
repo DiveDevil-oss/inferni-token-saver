@@ -86,7 +86,7 @@ EXAMPLE_CONFIG = """\
 """
 
 
-def format_savings(r: dict, real: dict | None = None) -> str:
+def format_savings(r: dict, real: dict | None = None, after: dict | None = None) -> str:
     """The savings report as a few readable lines for a terminal."""
     if not r["all_time"]["uses"]:
         return r["headline"]
@@ -105,6 +105,10 @@ def format_savings(r: dict, real: dict | None = None) -> str:
         lines += ["", f"  Real chats, last 7 days: {real['chats']} chats, {real['tokens_processed']:,} tokens "
                       f"processed, {real['output']:,} written"]
         lines += [f"    {name:<32}{t:>12,}" for name, t in real["tool_results_by_tool"].items()]
+    if after:
+        lines += ["", f"  After ask_ai, last {after['days']} days: {after['questions']} questions, "
+                      f"{after['then_read_by_hand']} still needed reading by hand "
+                      f"({after['lines_per_question']} lines per question)"]
     return "\n".join(lines)
 
 
@@ -339,7 +343,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.savings:
         from .lifecycle import USAGE_LOG, usage_report
         from .notes import Savings
-        print(format_savings(Savings(cfg.data_dir / "savings.json").report(), usage_report(cfg.data_dir / USAGE_LOG)))
+        from .usage import after_ask_report
+        print(format_savings(Savings(cfg.data_dir / "savings.json").report(), usage_report(cfg.data_dir / USAGE_LOG),
+                             after_ask_report(cfg.data_dir)))
         return 0
 
     if args.check:

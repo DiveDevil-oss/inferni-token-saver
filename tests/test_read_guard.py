@@ -4,7 +4,7 @@ import json
 
 from inferni_token_saver.__main__ import main
 from inferni_token_saver.guard import _command_path, read_guard
-from inferni_token_saver.usage import format_usage, session_usage
+from inferni_token_saver.usage import after_ask_report, format_usage, session_usage
 
 
 def call(tool, session="s1", **tool_input):
@@ -182,6 +182,21 @@ def test_reading_by_hand_stops_until_the_local_model_is_asked(tmp_path):
     assert denied(guard(tmp_path, more))
     assert guard(tmp_path, call(TS + "summarize_file", path=f)) is None
     assert guard(tmp_path, more) is None
+
+
+def test_reading_after_ask_ai_is_counted(tmp_path):
+    f = str(make(tmp_path, "big.py", 900))
+    assert after_ask_report(tmp_path) is None
+    read = call("Read", file_path=f, offset=1, limit=30)
+    guard(tmp_path, read)                                   # before any question: not counted
+    guard(tmp_path, call(TS + "ask_ai", question="x"))
+    guard(tmp_path, read)
+    guard(tmp_path, call("Read", file_path=f, offset=100, limit=10))
+    guard(tmp_path, call(TS + "ask_ai", question="y"))
+    guard(tmp_path, call(TS + "summarize_file", path=f))    # another reader took over
+    guard(tmp_path, call("Read", file_path=f, offset=200, limit=10))
+    assert after_ask_report(tmp_path) == {"days": 7, "questions": 2, "then_read_by_hand": 1, "lines_read": 40,
+                                          "lines_per_question": 20}
 
 
 def test_read_lines_follows_the_range_rule(tmp_path):

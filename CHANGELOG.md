@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0 (2026-12-22)
+- `ask_ai` remembers its answers: the same question on the same day comes back at once, as long as its look-ups (search, files, handoffs, git) still give the same. Any change there means a fresh answer.
+- `token_savings` and `--savings` show whether `ask_ai` saves the reading: how many questions were still followed by reading files by hand, and how many lines.
+
 ## 0.14.0 (2026-12-22)
 - **`ask_ai`**: Claude asks one question, the local model searches and reads the projects, handoffs, notes and git log by itself, and gives a short checked answer with its places and the exact lines. None of the searching lands in the chat. Also in a terminal: `inferni-token-saver --ask "question"`.
 - **`--chat`**: the same assistant as a chat for a web page of your own, for when Claude's usage has run out. Read only; port 8783, this PC only unless `--listen` and `--allow` name one other computer.

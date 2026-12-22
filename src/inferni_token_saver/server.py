@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -410,6 +411,10 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
         real = usage_report(cfg.data_dir / USAGE_LOG)
         if real:
             out["real_usage"] = real
+        from .usage import after_ask_report
+        after = after_ask_report(cfg.data_dir)
+        if after:
+            out["read_by_hand_after_ask_ai"] = after
         try:
             b = model.backend(refresh=True)
             out["local_model"] = {"ready": True, "using": b.label, "available": b.models[:10],
@@ -555,15 +560,25 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
         and gives a short answer with its places. Use it before searching or reading by hand."""
         from .assistant import CLAUDE_RULES, Assistant, with_places
         material: list[str] = []
-        text, places = "", []
+        text, places, cut = "", [], False
+        key = cache.key("ask_ai", __version__, guard(model.backend).label, question, project, think,
+                        time.strftime("%Y-%m-%d"))
+        helper = Assistant(cfg, model)
+        hit = cache.get(key)
+        if hit and helper.still_holds(hit.get("lookups") or []):
+            out = dict(hit["out"], cached=True)
+            out["savings"] = savings.record("ask_ai", hit["source"], _out_tokens(out))
+            return out
+        helper.lookups = []
         try:
             ask = f"{question}\n(Project: {project})" if project else question
-            for part in Assistant(cfg, model).answer([{"role": "user", "content": ask}], think, CLAUDE_RULES,
+            for part in helper.answer([{"role": "user", "content": ask}], think, CLAUDE_RULES,
                                                      first_search=question, project=project or "", material=material):
                 if part.get("looking"):
                     text = ""       # what it said before looking further is not the answer
                 text += part.get("text", "")
                 places = part.get("sources", places)
+                cut = part.get("cut", cut)
         except ModelError as e:
             raise ToolError(str(e)) from e
         text = text.strip()
@@ -581,6 +596,8 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
                 out["exact_lines"] = lines[:5]
         if not out["answer"]:
             raise ToolError("Inferni AI gave no answer. Ask it in other words, or use find_anything.")
+        if not cut and helper.lookups and all(was for _name, _args, was in helper.lookups):
+            cache.put(key, {"out": dict(out), "source": source, "lookups": helper.lookups})
         out["savings"] = savings.record("ask_ai", source, _out_tokens(out))
         return out
 

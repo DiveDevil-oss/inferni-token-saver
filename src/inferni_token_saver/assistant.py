@@ -8,6 +8,7 @@ taken out before the model sees the text.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -92,6 +93,10 @@ def private(text: str) -> str:
     return text
 
 
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
 class Assistant:
     def __init__(self, cfg: Config, model: LocalModel, client: httpx.Client | None = None,
                  claude_dir: Path | None = None) -> None:
@@ -101,6 +106,8 @@ class Assistant:
         self.claude_dir = claude_dir or Path.home() / ".claude"
         self.index = CodeIndex(Files(cfg.roots), model, cfg.embed_model, cfg.data_dir)
         self._readable: tuple[float, set[Path]] = (0.0, set())
+        # Set to a list to keep each look-up: [name, arguments, hash of what came back]; hash None: it failed
+        self.lookups: list[list] | None = None
 
     @property
     def most_chars(self) -> int:
@@ -300,14 +307,26 @@ class Assistant:
 
     def _run(self, call: dict, seen: dict[str, list[str]], material: list[str] | None) -> dict:
         args = (call.get("function") or {}).get("arguments")
+        args = args if isinstance(args, dict) else {}
+        worked = True
         try:
-            found = self.look(_name(call), args if isinstance(args, dict) else {}, seen)
+            found = self.look(_name(call), args, seen)
         except (OSError, ValueError, ModelError, subprocess.SubprocessError) as e:
-            found = private(f"That did not work: {e}")
+            found, worked = private(f"That did not work: {e}"), False
         found = found[:TOOL_CHARS]
+        if self.lookups is not None:
+            self.lookups.append([_name(call), args, _hash(found) if worked else None])
         if material is not None:
             material.append(found)
         return {"role": "tool", "tool_name": _name(call), "content": found}
+
+    def still_holds(self, lookups: list[list]) -> bool:
+        """Do these look-ups of an earlier answer give the same again? Then nothing it was based on has changed."""
+        try:
+            return bool(lookups) and all(
+                was is not None and _hash(self.look(name, args, {})[:TOOL_CHARS]) == was for name, args, was in lookups)
+        except (OSError, TypeError, ValueError, ModelError, subprocess.SubprocessError):
+            return False
 
     def _place(self, path: str, lines: list[str]) -> str:
         """Short and without the user's folder: "Inferni Home/hub.py 10-40"."""

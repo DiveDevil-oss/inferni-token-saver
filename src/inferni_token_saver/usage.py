@@ -7,6 +7,7 @@ up across replies, and the tool results (files, commands, screenshots, pages) ar
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 IMAGE_TOKENS = 1500  # a screenshot as Claude sees it, roughly
@@ -119,3 +120,41 @@ def format_usage(r: dict, top: int = 8) -> str:
         g = r["read_guard"]
         lines += ["", f"  Read guard turned down {g['turned_down']} calls (about {g['tokens_avoided']:,} tokens)."]
     return "\n".join(lines)
+
+
+AFTER_ASK_LOG = "after_ask_ai.jsonl"
+
+
+def note_after_ask(data_dir: Path, lines: int = 0, first: bool = False) -> None:
+    """One line in the log: a question to ask_ai (lines 0), or lines read by hand after it. ``first``: the first
+    read after that question. It never stops the tool call."""
+    row = {"date": time.strftime("%Y-%m-%d"), "lines": lines, "first": first}
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        with (data_dir / AFTER_ASK_LOG).open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+    except OSError:
+        pass
+
+
+def after_ask_report(data_dir: Path, days: int = 7, now: float | None = None) -> dict | None:
+    """Did ask_ai save the reading? Its questions of the last days, and what was still read by hand after them."""
+    since = time.strftime("%Y-%m-%d", time.localtime((now or time.time()) - (days - 1) * 86400))
+    try:
+        text = (data_dir / AFTER_ASK_LOG).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+            if row["date"] >= since:
+                rows.append((int(row["lines"]), bool(row["first"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    questions = sum(not n for n, _first in rows)
+    if not questions:
+        return None
+    lines = sum(n for n, _first in rows)
+    return {"days": days, "questions": questions, "then_read_by_hand": sum(first for _n, first in rows),
+            "lines_read": lines, "lines_per_question": round(lines / questions)}
