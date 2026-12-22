@@ -3,10 +3,13 @@
     inferni-token-saver --chat                                         this PC only, http://127.0.0.1:8783
     inferni-token-saver --chat --listen ADDRESS --allow ADDRESS        for the one computer that may ask
 
-POST /api/chat {"messages": [...], "think": false} answers with one JSON object per line. Nothing is stored or logged.
+POST /api/chat {"messages": [...], "think": false}; a message may have "images" (base64 PNG or JPEG).
+It answers with one JSON object per line. Nothing is stored or logged.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,7 +19,9 @@ from .config import log
 from .model import ModelError
 
 PORT = 8783
-MOST_BYTES = 1_000_000
+MOST_BYTES = 6_000_000
+MOST_PICTURES = 3          # the newest ones; each takes room in the model
+PICTURE_CHARS = 3000       # that room, counted as text
 MOST_WAITING = 5
 WAIT_NOTE_SECONDS = 10   # while waiting, say so this often: quiet connections get closed on the way
 
@@ -40,23 +45,43 @@ class Busy:
             self.count -= 1
 
 
+def pictures(message: dict) -> list[str]:
+    """The pictures of one message (base64 PNG or JPEG). Raises ValueError."""
+    found = message.get("images") or []
+    if not isinstance(found, list) or len(found) > MOST_PICTURES or (found and message.get("role") != "user"):
+        raise ValueError(f"At most {MOST_PICTURES} pictures at once.")
+    for one in found:
+        try:
+            start = base64.b64decode(one, validate=True)[:8] if isinstance(one, str) else b""
+        except (binascii.Error, ValueError):
+            start = b""
+        if not start.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")):
+            raise ValueError("That is not a picture I can read.")
+    return found
+
+
 def clean(data: object, most_chars: int) -> list[dict]:
     """The messages to send on: only text from the owner and the model, the newest that fit. Raises ValueError."""
     messages = data.get("messages") if isinstance(data, dict) else None
     if not isinstance(messages, list) or not messages:
         raise ValueError("No message.")
     kept: list[dict] = []
+    room = MOST_PICTURES
     for message in reversed(messages):
         if (not isinstance(message, dict) or message.get("role") not in ("user", "assistant")
                 or not isinstance(message.get("content"), str)):
             raise ValueError("Not a chat message.")
-        most_chars -= len(message["content"])
+        images = pictures(message)[:room]
+        room -= len(images)
+        most_chars -= len(message["content"]) + len(images) * PICTURE_CHARS
         if most_chars < 0:
             break
-        kept.insert(0, {"role": message["role"], "content": message["content"]})
+        kept.insert(0, {"role": message["role"], "content": message["content"],
+                        **({"images": images} if images else {})})
     while kept and kept[0]["role"] != "user":
         kept.pop(0)
-    if not kept or kept[-1]["role"] != "user" or not kept[-1]["content"].strip():
+    if not kept or kept[-1]["role"] != "user" or not (
+            kept[-1]["content"].strip() or kept[-1].get("images")):
         raise ValueError("The last message is empty or too long.")
     return kept
 
@@ -114,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         while not self.busy.lock.acquire(timeout=WAIT_NOTE_SECONDS):
             self.line({"waiting": True})
-        parts = self.assistant.answer(messages, think)
+        parts = self.assistant.answer(messages, think, online=True)
         try:
             while True:
                 try:

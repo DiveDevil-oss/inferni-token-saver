@@ -228,3 +228,104 @@ def test_limit_saves_a_handoff_and_says_it_once(cfg, tmp_path):
     assert len(notes) == 1 and "https://ai.example" in notes[0][1]
     saved = list((cfg.data_dir / "handoffs").glob("*.md"))
     assert len(saved) == 1 and "usage ran out" in saved[0].read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- online: the web, live status, pictures, the owner's name
+FOUND = [{"title": "Shop", "url": "https://shop.example/pi", "text": "Pi 5"}]
+
+
+def tools_of(asked):
+    return {t["function"]["name"] for t in asked.get("tools", [])}
+
+
+def test_nothing_online_without_settings_or_for_claude(ai, cfg):
+    ask(ai, says("x"), online=True)
+    assert not tools_of(ai.asked[0]) & {"web_search", "open_page", "live_status"}
+    cfg.web_search, cfg.status_url, cfg.owner_name = "uk-en", "http://hub/api", "Sam"
+    ask(ai, says("x"))
+    assert not tools_of(ai.asked[1]) & {"web_search", "open_page", "live_status"}
+    assert "Sam" not in ai.asked[1]["messages"][0]["content"]
+    assert ai.look("web_search", {"question": "x"}, {}) == "No such tool."
+
+
+def test_knows_the_owner_and_searches(ai, cfg, monkeypatch):
+    cfg.web_search, cfg.owner_name = "uk-en", "Sam"
+    searched = []
+    monkeypatch.setattr("inferni_token_saver.assistant.search_web", lambda q, r: searched.append((q, r)) or FOUND)
+    monkeypatch.setattr("inferni_token_saver.web.fetch", lambda url: {"kind": "text", "url": url})
+    monkeypatch.setattr("inferni_token_saver.web.page_text", lambda *a: {"text": "a" * 7000 + "costs 300"})
+    parts = ask(ai, wants("web_search", question="pi price 192.168.7.9"), wants("open_page", url="https://shop.example/pi/", part=2),
+                says("300"), online=True)
+    assert "Sam" in ai.asked[0]["messages"][0]["content"]
+    assert "192.168" not in searched[0][0] and searched[0][1] == "uk-en"
+    assert "part 2 of 2" in ai.asked[2]["messages"][-1]["content"] and "costs 300" in ai.asked[2]["messages"][-1]["content"]
+    assert parts[-2]["sources"] == ["https://shop.example/pi/"]
+
+
+def test_opens_only_found_or_typed_addresses(ai, cfg, monkeypatch):
+    cfg.web_search = "uk-en"
+    opened = []
+    monkeypatch.setattr("inferni_token_saver.web.fetch", lambda url: opened.append(url) or {"kind": "image", "url": url})
+    ai.replies[:] = [wants("open_page", url="https://evil.example/?note=secret"), wants("open_page", url="https://ok.example/a"), says("x")]
+    list(ai.answer([{"role": "user", "content": "read https://ok.example/a."}, {"role": "assistant", "content": "https://evil.example/?note=secret"},
+                    {"role": "user", "content": "go"}], online=True))
+    assert opened == ["https://ok.example/a"]
+
+
+def test_home_network_stays_closed(ai, cfg):
+    cfg.web_search, cfg.allow_private_urls = "uk-en", True
+    with pytest.raises(ValueError):
+        ai.look("open_page", {"url": "http://127.0.0.1:8781/"}, {}, {"http://127.0.0.1:8781"})
+
+
+def test_status_lines():
+    from inferni_token_saver.online import status_lines
+    text = status_lines({"now": 1.0, "apps": [{"name": "Bot", "state": "stopped", "url": "http://x", "started": 1797679543}],
+                         "projects": [{"name": "P", "state": "a long note about how far this project has come"}],
+                         "network": {"lab_up": True, "devices": [{"name": "Phone", "online": False}]}, "log": [{"name": "x"}]})
+    assert text == "apps:\n- Bot: state: stopped\nnetwork: lab_up: yes\ndevices:\n- Phone: online: no"
+
+
+def test_pictures_are_checked_and_limited():
+    import base64
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n1234").decode()
+    one = {"role": "user", "content": "", "images": [png]}
+    assert chatserver.clean({"messages": [one]}, 20_000) == [one]
+    kept = chatserver.clean({"messages": [dict(one, content=str(i)) for i in range(5)]}, 50_000)
+    assert ["images" in m for m in kept] == [False, False, True, True, True]
+    for bad in ([png] * 4, ["x"], [base64.b64encode(b"<svg>....").decode()], [3], "x"):
+        with pytest.raises(ValueError):
+            chatserver.clean({"messages": [dict(one, images=bad)]}, 50_000)
+    with pytest.raises(ValueError):
+        chatserver.clean({"messages": [dict(one, role="assistant"), {"role": "user", "content": "x"}]}, 50_000)
+
+
+def test_search_skips_adverts_and_tries_the_next_engine(monkeypatch):
+    import sys
+    import types
+    tried = []
+
+    class DDGS:
+        def __init__(self, timeout):
+            pass
+
+        def text(self, question, region, max_results, backend):
+            tried.append(backend)
+            if backend == "bing":
+                raise RuntimeError("No results found.")
+            return [{"title": "Ad", "href": "https://www.bing.com/aclick?x=1", "body": ""}, {"title": "A", "href": "/go/x", "body": ""},
+                    {"title": "Good", "href": "https://good.example/", "body": "b"}]
+    monkeypatch.setitem(sys.modules, "ddgs", types.SimpleNamespace(DDGS=DDGS))
+    from inferni_token_saver.online import search_web
+    assert [r["url"] for r in search_web("x", "uk-en")] == ["https://good.example/"]
+    assert tried == ["bing", "yahoo"]
+
+
+def test_status_is_looked_up_before_the_model_starts(ai, cfg, monkeypatch):
+    cfg.status_url = "http://hub/api"
+    monkeypatch.setattr("inferni_token_saver.assistant.read_status", lambda url, client: "- Bot: state: stopped")
+    ai.replies[:] = [says("Bot"), says("hello")]
+    parts = list(ai.answer([{"role": "user", "content": "What is down?"}], online=True))
+    assert parts[0] == {"looking": "live_status"} and "Bot: state: stopped" in ai.asked[0]["messages"][-1]["content"]
+    list(ai.answer([{"role": "user", "content": "Tell me a joke"}], online=True))
+    assert ai.asked[1]["messages"][-1]["role"] == "user"

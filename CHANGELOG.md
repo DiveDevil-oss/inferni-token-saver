@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 (2026-12-22)
+- **Inferni AI's chat can look online** (`web_search`, off by default, `search` extra): it searches the web and reads the pages. It opens only addresses its search gave or the owner typed, never the home network.
+- **Live status** (`status_url`): it can say what is running or down now, from a JSON page of your own.
+- **Pictures** in the chat: up to 3 PNG or JPEG pictures, for a model that can see.
+- **`owner_name`**: the chat knows who it is talking to.
+- `ask_ai` stays as it was: projects only, nothing online.
+
 ## 0.15.0 (2026-12-22)
 - `ask_ai` remembers its answers: the same question on the same day comes back at once, as long as its look-ups (search, files, handoffs, git) still give the same. Any change there means a fresh answer.
 - `token_savings` and `--savings` show whether `ask_ai` saves the reading: how many questions were still followed by reading files by hand, and how many lines.

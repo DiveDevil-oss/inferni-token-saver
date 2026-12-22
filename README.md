@@ -304,6 +304,10 @@ longer than `screenshot_seconds` (default 30), next to the one above:
   Turn both off with `auto_handoff_hooks = false`.
 - **Usage ran out** (`--limit-hook`, StopFailure with matcher `rate_limit`): the handoff is saved and a Windows
   notification says that Inferni AI can help meanwhile. Set `ai_page` to name your own page in it.
+- The chat (never `ask_ai`) can also look outside your projects. All off until you set them: `web_search = "uk-en"` (a
+  search region; needs the `search` extra, and your searches go to public search engines), `status_url` (a page of yours
+  that gives the live state of apps and computers as JSON) and `owner_name` (what it calls you). It opens only pages
+  that its own search gave or that you typed, and never addresses on your own network. Messages may carry `images`.
 
 ```json
 {

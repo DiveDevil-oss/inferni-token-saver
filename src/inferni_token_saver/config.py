@@ -30,7 +30,8 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
          "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks",
-         "fast_model", "embed_model", "ai_page", "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
+         "fast_model", "embed_model", "ai_page", "owner_name", "web_search", "status_url",
+         "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
          "cache_days", "vision_model", "code_model", "clean_web", "render_js", "scan_max_pages",
          "doc_guard", "describe_screenshots", "screenshot_seconds"}
 
@@ -89,6 +90,11 @@ class Config:
     # embed_model: for find_code (search by meaning). cache_days: how long local-model answers are reused.
     fast_model: str = ""
     embed_model: str = "embeddinggemma"
+    # Inferni AI's chat only. owner_name: what it calls the owner. web_search: a search region, for example "uk-en"
+    # ("" = no web). status_url: a page of your own that gives the live state of apps and computers as JSON.
+    owner_name: str = ""
+    web_search: str = ""
+    status_url: str = ""
     ai_page: str = ""       # address of the owner's Inferni AI page, named when Claude's usage runs out
     smart_squash: bool = True
     smart_squash_seconds: int = 6
@@ -167,7 +173,8 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(raw_roots, list) or not all(isinstance(r, str) and r for r in raw_roots):
             raise ConfigError('roots must be a list of folders, for example roots = ["C:/Users/me/projects"]')
         cfg.roots = [_path(r, base) for r in raw_roots]
-    for key in ("fast_model", "embed_model", "vision_model", "code_model", "ai_page"):
+    for key in ("fast_model", "embed_model", "vision_model", "code_model", "ai_page", "owner_name", "web_search",
+                "status_url"):
         if key in data:
             if not isinstance(data[key], str):
                 raise ConfigError(f"{key} must be text")

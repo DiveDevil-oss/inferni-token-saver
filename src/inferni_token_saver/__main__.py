@@ -266,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
                 pass
             return 0
         try:
-            for part in assistant.answer([{"role": "user", "content": args.ask}]):
+            for part in assistant.answer([{"role": "user", "content": args.ask}], online=True):
                 if part.get("text"):
                     print(part["text"], end="", flush=True)
                 if part.get("sources"):
