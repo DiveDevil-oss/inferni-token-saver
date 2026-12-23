@@ -694,5 +694,41 @@
   "read_tok_s": 1207,
   "gpu_percent": 97,
   "note": "unfair: 15 answers were cut off, it seems to think even when told not to"
+ },
+ {
+  "when": "2026-12-23 12:33",
+  "model": "hf.co/unsloth/flint-v1.1-GGUF:UD-IQ3_XXS",
+  "cpu": false,
+  "think": true,
+  "seed": 1,
+  "load_s": 11.3,
+  "code": "5/5",
+  "score": 100,
+  "only": [
+   "code"
+  ],
+  "cut": 0,
+  "total_s": 238.7,
+  "write_tok_s": 85,
+  "read_tok_s": 468,
+  "gpu_percent": 97
+ },
+ {
+  "when": "2026-12-23 12:42",
+  "model": "hf.co/unsloth/flint-v1.1-GGUF:UD-IQ3_XXS",
+  "cpu": false,
+  "think": true,
+  "seed": 1,
+  "load_s": 1.1,
+  "reason": "3/4",
+  "score": 75,
+  "only": [
+   "reason"
+  ],
+  "cut": 0,
+  "total_s": 36.2,
+  "write_tok_s": 97,
+  "read_tok_s": 2324,
+  "gpu_percent": 97
  }
 ]
