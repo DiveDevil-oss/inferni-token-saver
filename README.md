@@ -483,6 +483,10 @@ roots = ["C:/Users/you", "D:/projects"]
 # "auto" picks Ollama, then LM Studio, and the first chat model found. Or name one.
 model = "gemma4:12b"
 
+# Where the local model runs.
+ollama_url = "http://127.0.0.1:11434"
+lmstudio_url = "http://127.0.0.1:1234"
+
 # How much text the local model reads at once, in tokens. More needs more graphics memory.
 # 32768 suits a 12-16 GB card with a 12B model; use 8192-16384 on 8 GB cards.
 context_tokens = 32768
@@ -507,6 +511,12 @@ new_chat_at_percent = 85
 read_guard = true
 read_guard_lines = 200      # turn down reading a file whole when it has more lines than this
 page_text_max_chars = 8000  # turn down page text with no limit or over this many characters
+doc_guard = true            # point PDFs, Office files and big pictures to the local model first
+
+# Web pages and scans.
+clean_web = true            # keep only a page's main text (extra: web)
+render_js = true            # open pages that need JavaScript in a hidden Edge/Chrome (extra: js)
+scan_max_pages = 10         # scanned PDF pages the vision model reads per call
 
 # Output squasher (see "Output squasher (Claude Code)").
 squash = true
