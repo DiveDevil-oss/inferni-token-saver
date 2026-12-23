@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.0 (2026-12-23)
+- `ask_ai`: a question about several projects ("what is each project?", or two or more names) first reads the start of each one's README, so none is left out.
+- `ask_ai`: follows calls. A function named in the question is read together with the functions it calls, two steps deep. An answer that says "no" about a function is checked once in the same way.
+- The search database drops project folders that no longer exist. A folder on a drive that is not plugged in stays.
+- **`--repo-check`**: per project, uncommitted and unpushed work, merged branches left over, and files, ports and settings that README.md or CLAUDE.md still names but the project no longer has. Read only.
+- **`--missing-repos`**: your GitHub repos that have no folder in the workspace (needs GitHub's `gh`).
+
 ## 0.16.2 (2026-12-23)
 - `--chat --listen ADDRESS`: waits when the PC does not have that address yet (Tailscale still starting after sign-in), instead of stopping.
 

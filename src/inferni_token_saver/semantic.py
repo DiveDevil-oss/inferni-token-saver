@@ -137,9 +137,12 @@ class CodeIndex:
                 "hint": "Read only the line ranges you need with read_lines."}
 
     def fill(self, sources: list[Source], say=None) -> dict[str, int]:
-        """Bring the database up to date for all sources."""
+        """Bring the database up to date for all sources, and drop the folders that no longer exist."""
         total = {"files": 0, "chunks": 0, "updated_now": 0, "files_left_out": 0}
         with self.db.open() as db:
+            for key in self.db.drop_gone(db):
+                if say:
+                    say(f"gone, dropped: {key}")
             for source in sources:
                 done = self.update(db, source)
                 for k in total:

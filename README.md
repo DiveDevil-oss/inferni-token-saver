@@ -331,6 +331,9 @@ comes as one JSON object per line (`looking`, `thinking`, `text`, `sources`, `do
 page that has one. `--listen ADDRESS --allow ADDRESS` lets one other computer ask. Needs Ollama and a model that can
 use tools, such as `gemma4:12b`. It reads only what the search database covers and changes nothing.
 
+`ask_ai` reads the start of every README for a question about several projects, and follows a named function to the
+functions it calls before it says "no". It can still miss a call when the question and the answer name no function.
+
 ### Where a whole chat's tokens went
 
 `inferni-token-saver --usage` (or `--usage <transcript.jsonl>`) reads the latest Claude Code chat and shows the
@@ -606,3 +609,13 @@ project folder with its description, git state, last change, recently edited fil
 and next steps Claude records with `update_project`. `project_memory` reads it; `--scan-projects` rebuilds it.
 Claude Code hooks keep it fresh: `--project-hook` (PostToolUse on `Edit|Write|NotebookEdit`) records each edit,
 and `--session-hook` (SessionStart) hands the file to Claude when a chat begins.
+
+### Checking your repos
+
+Both only look: they never fetch, clone, delete, commit or push.
+
+- `inferni-token-saver --repo-check` lists per project: uncommitted files, unpushed commits, branches already merged
+  into the main branch, and files, ports and settings that `README.md` or `CLAUDE.md` still names although the project
+  no longer has them. "Unpushed" and "merged" go by the last `git fetch`. Squash-merged branches are not recognised.
+- `inferni-token-saver --missing-repos` lists your GitHub repos that no folder in the workspace has as a remote. It
+  needs GitHub's `gh`, signed in.

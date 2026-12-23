@@ -78,6 +78,21 @@ class KnowledgeDB:
             db.executemany("DELETE FROM files WHERE source = ? AND rel = ?", [(source, r) for r in rels])
 
     @staticmethod
+    def drop_gone(db: sqlite3.Connection) -> list[str]:
+        """Throw away what is kept of folders that are deleted or renamed. When the folder above it is missing too, the
+        drive may only be unplugged: then it stays."""
+        keys = [k for (k,) in db.execute("SELECT source FROM files UNION SELECT source FROM chunks")]
+        gone = []
+        for key in keys:
+            folder = Path(key.split("|")[0])
+            if not folder.exists() and folder.parent.is_dir():
+                gone.append(key)
+        with db:
+            db.executemany("DELETE FROM chunks WHERE source = ?", [(k,) for k in gone])
+            db.executemany("DELETE FROM files WHERE source = ?", [(k,) for k in gone])
+        return gone
+
+    @staticmethod
     def put(db: sqlite3.Connection, source: str, rel: str, mtime: float,
             chunks: list[tuple[int, int, list[float]]]) -> None:
         with db:    # one file at a time: a first index that is stopped halfway carries on where it was

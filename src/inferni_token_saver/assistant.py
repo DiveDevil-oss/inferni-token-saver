@@ -14,23 +14,30 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
 
+from .calls import follow, names_in
 from .config import Config
 from .files import REDACTED, Files, is_secret_file, redact
 from .knowledge import Source, all_sources
 from .model import KEEP_ALIVE, LocalModel, ModelError
 from .online import PART_CHARS, addresses, plain, read_status, search_web
+from .repomap import CODE_SUFFIXES
 from .semantic import MAX_FILE_BYTES, SKIP_NAMES, TEXT_SUFFIXES, CodeIndex
 
 MOST_ROUNDS = 6            # times it may look something up for one question
 TOOL_CHARS = 8000          # most text from one look-up
+MORE_CHARS = {"projects": 12_000, "readmes": 12_000}   # these cover every project: cut short, the last ones go missing
+README_LINES = 60          # how far into a README it looks for the start of the text
 READ_LINES = 120
 RESERVED_TOKENS = 18_000   # room for look-ups and the answer; the rest is for the chat itself
 CANDIDATES_SECONDS = 60    # how long the list of readable files is reused
+
+NO_FUNCTION = "No such function in the projects."
 
 RULES = """You are Inferni AI, an assistant on the owner's own PC. You help the owner and Claude \
 with the owner's projects.
@@ -38,6 +45,9 @@ with the owner's projects.
 questions, writing or code that needs no project, answer directly.
 - search finds places by meaning. read shows the lines. Search again in other words \
 if the first try finds nothing useful.
+- Before you say that code does not do something, look at what it calls with calls: the work is often done in a \
+function further on.
+- Asked about several projects, give each one its own line. Use readmes for what they are.
 - Handoffs and the projects list say what is live and what is next. Newer notes beat older ones: look at the dates.
 - Only say what you found or know. If you can't find it, say so.
 - You can read, not change: you can't edit files, run commands, put things live or search the web. Say so when asked, \
@@ -71,8 +81,8 @@ that isn't there."""
 
 CLAUDE_RULES = """
 Claude is asking, to save reading it all itself. Give facts only: exact names, paths with line numbers, commands and \
-values. No introduction and no advice. When notes disagree, the project's state and the newest date win. If it isn't \
-there, answer only: Not found."""
+values. No introduction and no advice. When notes disagree, the project's state and the newest date win. If nothing of \
+it is there, answer only: Not found. If a part is missing, give the rest and name that part."""
 
 
 def _tool(name: str, about: str, needed: tuple[str, ...] = (), /, **fields: str) -> dict:
@@ -89,6 +99,10 @@ TOOLS = [
           path="Full path as search gave it", start="First line, 1 = top"),
     _tool("projects", "The list of projects: what each is, its state and next steps.",
           project="Only this project (optional)"),
+    _tool("readmes", "The start of the README of every project, with its kinds of files.",
+          projects="Only these project folder names, with commas (optional)"),
+    _tool("calls", "A function and the functions it calls, two steps deep: what it really does.", ("function",),
+          function="Name of the function", project="Only this project folder name (optional)"),
     _tool("handoffs", "The newest handoff notes: what was worked on last. Give a name to read one.",
           name="Name of one handoff (optional)"),
     _tool("changes", "The last git commits of a project and what is not committed yet.", ("project",),
@@ -105,6 +119,16 @@ STATUS_TOOLS = [_tool("live_status", "What is running or down right now: apps, s
 
 # Asked about now: the status is looked up before the model starts, because it sometimes made a list up instead
 _ABOUT_NOW = re.compile(r"(?i)\b(running|runs|down|up|online|offline|stopped|crashed|broken|status|live|working)\b")
+
+# About more than one project: search alone finds a few of them, so all their READMEs are read first
+_MANY = re.compile(r"(?i)\b(?:each|every|all|which|my|our|the|these|both|how many)\b(?:\W+\w+){0,3}?\W+"
+                   r"(?:projects|repos|repositories)\b|\b(?:each|every|per)\W+(?:\w+\W+)?(?:project|repo|repository)\b")
+
+# An answer that says something is not so
+_NO = re.compile(r"(?i)^\W*no\b|"
+                 r"\b(?:(?:does|do|did|is|are|will|can)(?: not|n['\u2019]t)|cannot|can['\u2019]t|never|without)\b")
+_AGAIN = """The code those functions call is above. If it shows your answer was wrong, correct it. Give the whole \
+answer again, without mentioning this check."""
 
 _PRICE = re.compile(r"[£€$]\s?\d|\d\s?€")
 
@@ -225,6 +249,10 @@ class Assistant:
             return f"{p}:\n" + "\n".join(part) + more
         if name == "projects":
             return self._projects(given("project"), seen)
+        if name == "readmes":
+            return self._readmes(given("projects"), seen)
+        if name == "calls":
+            return self._calls(given("function"), given("project"), seen) or NO_FUNCTION
         if name == "handoffs":
             return self._handoffs(given("name"), seen)
         if name == "changes":
@@ -295,6 +323,99 @@ class Assistant:
         seen.setdefault(str(Path(self.cfg.workspace) / "PROJECTS.md"), [])
         return "\n".join(parts)
 
+    def _named(self, question: str) -> list[str]:
+        """The projects a question names. "Inferni Fleet Manager" does not also count as "Fleet manager"."""
+        rest = re.sub(r"[-_\s]+", " ", question.lower())
+        found = []
+        for name in sorted((s.root.name for s in self.sources() if s.kind == "project"), key=len, reverse=True):
+            rest, times = re.subn(rf"(?<!\w){re.escape(re.sub(r'[-_ ]+', ' ', name.lower()))}(?!\w)", "|", rest)
+            if times:
+                found.append(name)
+        return sorted(found, key=str.lower)
+
+    def _readmes(self, wanted: str, seen: dict[str, list[str]]) -> str:
+        """The start of each README, an equal part of the room for each, so no project is left out."""
+        projects = [s for s in self.sources() if s.kind == "project"]
+        if wanted:
+            projects = [p for p in map(self._project, wanted.split(",")) if p]
+        if not projects:
+            return "No such project."
+        room = MORE_CHARS["readmes"] // len(projects) - 40
+        out = []
+        for source in projects:
+            files = self.index._candidates(source)
+            kinds = Counter(f.suffix.lower() for _rel, f in files if f.suffix.lower() in CODE_SUFFIXES)
+            block = (f"## {source.root.name} ("
+                     + (", ".join(f"{n} {kind} files" for kind, n in kinds.most_common(3)) or "no code") + ")")
+            top = {rel.lower(): f for rel, f in files if "/" not in rel}
+            readme = next((top[n] for n in ("readme.md", "readme.txt", "claude.md") if n in top), None)
+            path = self.readable(str(readme)) if readme else None
+            if path is None:
+                out.append(f"{block}\nNo README.")
+                continue
+            block += f"\n{path}:"
+            last = 0
+            for n, line in enumerate(self._numbered(path, 1, README_LINES)[0], 1):
+                text = line.split(": ", 1)[-1].strip()
+                if not text or text.startswith(("[![", "![", "<", "---", "```")):
+                    continue
+                left = room - len(block) - 1
+                if left < 40:
+                    break
+                block += "\n" + line[:left]
+                last = n
+            seen.setdefault(str(path), []).append(f"1-{last or 1}")
+            out.append(block)
+        return "\n\n".join(out)
+
+    def _calls(self, function: str, project: str, seen: dict[str, list[str]]) -> str:
+        """The function and what it calls, or "" when no project has it."""
+        function = function.strip("`() ").split(".")[-1]
+        one = self._project(project) if project else None
+        for source in [one] if one else [s for s in self.sources() if s.kind == "project"]:
+            files, there = [], False
+            for _rel, f in self.index._candidates(source):
+                if f.suffix.lower() not in CODE_SUFFIXES or ".min." in f.name or is_secret_file(f):
+                    continue
+                try:
+                    if f.stat().st_size > MAX_FILE_BYTES:
+                        continue
+                    text = self.index.files.read_text(f)
+                except OSError:
+                    continue
+                there = there or function in text
+                files.append((f, text))
+            found = follow(files, function) if there and function else []
+            shown, size = [], 0
+            for path, first, last, way in found:
+                if self.readable(str(path)) is None:
+                    continue
+                part = f"{way}\n{path}:\n" + "\n".join(self._numbered(path, first, last - first + 1)[0])
+                if shown and size + len(part) > TOOL_CHARS - 200:
+                    continue    # a shorter one further on may still fit
+                size += len(part) + 2
+                shown.append(part)
+                seen.setdefault(str(path), []).append(f"{first}-{last}")
+            if shown:
+                return "\n\n".join(shown)
+        return ""
+
+    def _follow_names(self, text: str, project: str, done: set[str], seen: dict[str, list[str]],
+                      material: list[str] | None) -> tuple[list[dict], list[dict]]:
+        """Look up at most two functions this text names. Gives the calls and their results, only those that exist."""
+        calls, told = [], []
+        for name in [n for n in names_in(text) if n not in done][:6]:
+            done.add(name)
+            call = {"function": {"name": "calls", "arguments": {
+                "function": name, **({"project": project} if project else {})}}}
+            got = self._run(call, seen, material)
+            if got["content"] != NO_FUNCTION:
+                calls.append(call)
+                told.append(got)
+            if len(calls) == 2:
+                break
+        return calls, told
+
     def _handoffs(self, name: str, seen: dict[str, list[str]]) -> str:
         from .notes import Handoffs, NoteError
         handoffs = Handoffs(self.cfg.data_dir / "handoffs")
@@ -360,19 +481,25 @@ class Assistant:
         seen: dict[str, list[str]] = {}
         talk = [{"role": "system", "content": f"{base}{rules}\nToday is {time.strftime('%A %d %B %Y, %H:%M')}."},
                 *messages]
+        followed: set[str] = set()   # functions whose calls it has seen
+        only = project
         if first_search:
             # The project's own state comes along: search alone finds old notes as easily as new ones
-            named = project or next((s.root.name for s in self.sources() if s.kind == "project"
-                                     and s.root.name.lower() in first_search.lower()), "")
-            calls = [{"function": {"name": "projects", "arguments": {"project": named}}}] if named else []
+            names = [project] if project else self._named(first_search)
+            calls = [{"function": {"name": "projects", "arguments": {"project": n}}} for n in names[:4]]
+            if len(names) > 1 or (not names and _MANY.search(first_search)):
+                calls = calls or [{"function": {"name": "projects", "arguments": {}}}]
+                calls.append({"function": {"name": "readmes", "arguments": {"projects": ", ".join(names)}}})
             calls.append({"function": {"name": "search", "arguments": {
                 "question": first_search, **({"project": project} if project else {})}}})
-            talk.append({"role": "assistant", "content": "", "tool_calls": calls})
-            talk += [self._run(call, seen, material) for call in calls]
+            told = [self._run(call, seen, material) for call in calls]
+            more, more_told = self._follow_names(first_search, only, followed, seen, material)
+            talk += [{"role": "assistant", "content": "", "tool_calls": calls + more}, *told, *more_told]
         if status and _ABOUT_NOW.search(messages[-1]["content"]):
             call = {"function": {"name": "live_status", "arguments": {}}}
             yield {"looking": _said(call)}
             talk += [{"role": "assistant", "content": "", "tool_calls": [call]}, self._run(call, seen, material, pages)]
+        checked = False
         for turn in range(MOST_ROUNDS + 1):
             calls: list[dict] = []
             text = thought = ""
@@ -387,6 +514,15 @@ class Assistant:
                     yield {"text": message["content"]}
                 calls += message.get("tool_calls") or []
                 cut = part.get("done_reason") == "length"
+            if first_search and not calls and not checked and turn < MOST_ROUNDS and _NO.search(text):
+                # "It does not do that" is often wrong when only the first function was read: show what it calls, once
+                checked = True
+                more, more_told = self._follow_names(text, only, followed, seen, material)
+                if more:
+                    yield {"looking": _said(more[0])}
+                    talk += [{"role": "assistant", "content": text, "tool_calls": more}, *more_told,
+                             {"role": "user", "content": _AGAIN}]
+                    continue
             if not calls or turn == MOST_ROUNDS:
                 break
             talk.append({"role": "assistant", "content": text, "tool_calls": calls,
@@ -401,7 +537,7 @@ class Assistant:
                 yield {"text": "\n\n"}
         if seen:
             yield {"sources": [p if p.startswith("http") else self._place(p, lines)
-                               for p, lines in list(seen.items())[:12]]}
+                               for p, lines in list(seen.items())[:20]]}
         yield {"done": True, "cut": cut}
 
     def _run(self, call: dict, seen: dict[str, list[str]], material: list[str] | None,
@@ -413,7 +549,7 @@ class Assistant:
             found = self.look(_name(call), args, seen, pages)
         except (OSError, ValueError, ModelError, subprocess.SubprocessError) as e:
             found, worked = private(f"That did not work: {e}"), False
-        found = found[:TOOL_CHARS]
+        found = _short(_name(call), found)
         if self.lookups is not None:
             self.lookups.append([_name(call), args, _hash(found) if worked else None])
         if material is not None:
@@ -424,7 +560,8 @@ class Assistant:
         """Do these look-ups of an earlier answer give the same again? Then nothing it was based on has changed."""
         try:
             return bool(lookups) and all(
-                was is not None and _hash(self.look(name, args, {})[:TOOL_CHARS]) == was for name, args, was in lookups)
+                was is not None and _hash(_short(name, self.look(name, args, {}))) == was
+                for name, args, was in lookups)
         except (OSError, TypeError, ValueError, ModelError, subprocess.SubprocessError):
             return False
 
@@ -461,11 +598,15 @@ def _name(call: dict) -> str:
     return str((call.get("function") or {}).get("name") or "")
 
 
+def _short(name: str, found: str) -> str:
+    return found[:MORE_CHARS.get(name, TOOL_CHARS)]
+
+
 def _said(call: dict) -> str:
     args = (call.get("function") or {}).get("arguments")
     args = args if isinstance(args, dict) else {}
     what = str(args.get("question") or args.get("url") or
-               args.get("path") or args.get("project") or args.get("name") or "")
+               args.get("path") or args.get("function") or args.get("project") or args.get("name") or "")
     return private(f"{_name(call)}: {Path(what).name if args.get('path') else what}".strip(": "))[:120]
 
 

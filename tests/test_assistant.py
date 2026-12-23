@@ -363,3 +363,91 @@ def test_status_is_looked_up_before_the_model_starts(ai, cfg, monkeypatch):
     assert parts[0] == {"looking": "live_status"} and "Bot: state: stopped" in ai.asked[0]["messages"][-1]["content"]
     list(ai.answer([{"role": "user", "content": "Tell me a joke"}], online=True))
     assert ai.asked[1]["messages"][-1]["role"] == "user"
+
+
+# ---------------------------------------------------------------- several projects, and following calls
+def told(ai, turn=0):
+    return "\n".join(m["content"] for m in ai.asked[turn]["messages"] if m["role"] == "tool")
+
+
+def add_projects(root, count):
+    for n in range(count):
+        (root / f"App {n}").mkdir()
+        (root / f"App {n}" / "main.py").write_text("x = 1\n")
+        (root / f"App {n}" / "README.md").write_text(
+            f"# App {n}\n\n[![badge](x)](y)\nIt does job number {n}.\n" + "More text here.\n" * 200)
+
+
+@pytest.mark.parametrize("question", ["What is each project?", "Which of my projects use Python?",
+                                      "One line for all the repos", "What does every project do?"])
+def test_every_readme_is_read_for_a_question_about_all_projects(ai, root, question):
+    add_projects(root, 14)
+    ask(ai, says("ok"), first_search=question)
+    seen = told(ai)
+    assert all(f"It does job number {n}." in seen for n in range(14)) and "badge" not in seen
+    assert "## Lab (1 .py files)\nNo README." in seen
+
+
+def test_only_the_named_projects_are_read(ai, root):
+    add_projects(root, 3)
+    ask(ai, says("ok"), first_search="Is app 0 like App-2?")
+    assert ai.asked[0]["messages"][2]["tool_calls"][2]["function"] == {
+        "name": "readmes", "arguments": {"projects": "App 0, App 2"}}
+    ask(ai, says("ok"), first_search="What is App 1?")
+    assert "readmes" not in json.dumps(ai.asked[1]["messages"][2])
+
+
+def test_a_longer_name_does_not_count_twice(ai, root):
+    (root / "Fleet manager").mkdir()
+    (root / "Big Fleet Manager").mkdir()
+    assert ai._named("what is Big Fleet Manager?") == ["Big Fleet Manager"]
+    assert ai._named("Big Fleet Manager or Fleet manager?") == ["Big Fleet Manager", "Fleet manager"]
+
+
+@pytest.fixture
+def chain(root, ai):
+    (root / "Lab" / "tool.py").write_text("def find_it(q):\n    return guard(Index().search_it, q)\n")
+    (root / "Lab" / "index.py").write_text(
+        "class Index:\n    def search_it(self, q):\n        self.fill_up()\n        return q\n\n"
+        "    def fill_up(self):\n        '''Bring it up to date.'''\n        return 1\n\n"
+        "    def other(self):\n        return 'not called'\n")
+
+
+def test_calls_are_followed_before_the_answer(ai, chain):
+    ask(ai, says("Yes."), first_search="Does find_it refresh the index?")
+    looked = ai.asked[0]["messages"][-1]["content"]
+    assert "find_it -> search_it -> fill_up" in looked and "Bring it up to date." in looked
+    assert "not called" not in looked
+
+
+def test_a_no_is_checked_once_against_the_calls(ai, chain):
+    parts = ask(ai, says("No, `find_it` does not refresh it."), says("No, it never does."), first_search="Fresh?")
+    assert {"looking": "calls: find_it"} in parts and parts[-1]["done"]
+    assert len(ai.asked) == 2 and "Bring it up to date." in told(ai, 1)
+    ask(ai, says("No, nothing here."), first_search="Fresh?")     # names no function: nothing to check
+    assert len(ai.asked) == 3
+
+
+def test_a_missing_function_is_said(ai, chain):
+    assert ai.look("calls", {"function": "nope_nope"}, {}) == "No such function in the projects."
+
+
+def test_folders_that_are_gone_leave_the_database(ai, root, tmp_path):
+    import shutil
+    add_projects(root, 2)
+    ai.index.fill(ai.sources())
+
+    def kept():
+        with ai.index.db.open() as db:
+            return {r[0] for t in ("files", "chunks") for r in db.execute(f"SELECT source FROM {t}")}
+    unplugged = str(tmp_path / "drive" / "App")
+    with ai.index.db.open() as db:
+        ai.index.db.put(db, unplugged, "a.py", 1.0, [(1, 2, [1.0])])
+    gone = str((root / "App 1").resolve())
+    assert gone in kept()
+    shutil.rmtree(root / "App 1")
+    said = []
+    ai.index.fill(ai.sources(), said.append)
+    assert gone not in kept() and str((root / "App 0").resolve()) in kept()
+    assert unplugged in kept()      # its parent folder is missing too: maybe a drive that is not plugged in
+    assert f"gone, dropped: {gone}" in said
