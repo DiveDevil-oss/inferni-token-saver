@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.0 (2026-12-23)
+- Inferni AI's chat sees the catch in everyday questions more often. It told the owner to walk to the car wash, without the car. For "should I", "good idea?" and "walk or drive" it now first works out in private what must be there; riddles are thought through. Those answers take about 10 to 20 seconds instead of 2. New check: `evals/sense.py`.
+- New rules for code: go through every point of the request, and in games let movement and timers go by time, in pixels per second.
+
 ## 0.20.1 (2026-12-23)
 - Inferni AI works out an age exactly, to the second and with the time zone of the place of birth. When the year is missing it asks for it instead of making one up. It no longer ends with an empty answer.
 

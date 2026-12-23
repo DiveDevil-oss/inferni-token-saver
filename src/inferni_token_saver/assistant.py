@@ -89,6 +89,32 @@ date, quote or link.
 - Use UK English, £ and UK dates (23 December 2026).
 - Use the owner's name at most once in a chat, in a greeting."""
 
+SENSE_RULES = """
+- Everyday questions can hide a catch. Before you answer, ask yourself what the owner wants done, and which person, \
+animal or thing must be there for it to work. An answer that leaves that thing behind is wrong, however short the way \
+is. Say the reason in one short sentence.
+- In a riddle, go through every person it could be, the owner too, and drop those that break a clue. Give only the \
+answer that fits all clues.
+- When something is a matter of choice, still say which you would pick and why."""
+
+NOTES_FIRST = """Before this is answered, write four short lines and no answer:
+Goal: what the person wants done.
+Needed there: every person, animal or thing that must be at the place for it to work.
+Where it is now: where each of those is.
+So: what that means for how to go, what to bring or whether it is safe.
+
+Question: """
+
+CODE_RULES = """
+- Before you give code, go through the request point by point and follow the code for each one, from start to \
+end: does it really happen? Work out times and speeds with sum. In a game: every movement and timer is \
+multiplied by the seconds since the last frame (at most 0.05), so speeds are in pixels per second: 150 to 300, \
+never 2 to 5, which would stand still. Things that appear at random do so by time too. A thing that crosses the \
+screen keeps its own direction and is removed on the other side; every key named works on every screen, also \
+after the end; restart sets everything back; things look like what they are, not plain boxes.
+- When told about faults in your code, find the cause of each in the code itself, fix them all, and give the \
+full code. Say a fault is fixed only if the line that caused it has changed."""
+
 STATUS_RULES = """
 - For what is running, stopped, online or offline right now, use live_status, again for each \
 question. Notes and handoffs are not live. Never name anything as up or down that live_status did not show."""
@@ -164,6 +190,11 @@ _MANY = re.compile(r"(?i)\b(?:each|every|all|which|my|our|the|these|both|how man
                    r"(?:projects|repos|repositories)\b|\b(?:each|every|per)\W+(?:\w+\W+)?(?:project|repo|repository)\b")
 
 # An answer that says something is not so
+# Questions a quick answer gets wrong (evals/sense.py). What to do: private notes first. Riddles: thinking.
+_WHAT_TO_DO = re.compile(
+    r"(?i)\b(?:should|shall|can) (?:i|we)\b|\bdo (?:i|we)\b.{0,80}\bor\b|\b(?:walk|drive) or \w+|\b(?:good|bad) idea\b|"
+    r"\b(?:is it|would it be) (?:ok|okay|safe|worth|better|fine)\b|\b(?:ok|okay|alright)\s*\?")
+_RIDDLE = re.compile(r"(?i)\briddle\b|\bwho (?:is|was|am) (?:he|she|i)\b")
 _NO = re.compile(r"(?i)^\W*no\b|"
                  r"\b(?:(?:does|do|did|is|are|will|can)(?: not|n['\u2019]t)|cannot|can['\u2019]t|never|without)\b")
 _AGAIN = """The code those functions call is above. If it shows your answer was wrong, correct it. Give the whole \
@@ -533,8 +564,11 @@ class Assistant:
         tools = TOOLS + (SUM_TOOLS if online else []) + (WEB_TOOLS if web else []) + (STATUS_TOOLS if status else [])
         pages: set[str] | None = None
         if online:
+            asked = [m["content"] for m in messages if m["role"] == "user"]
+            think = think or bool(asked and _RIDDLE.search(asked[-1]))
             pages = set().union(*(addresses(m["content"]) for m in messages if m["role"] == "user"))
-            rules += SANE_RULES + (WEB_RULES if web else "") + (STATUS_RULES if status else "")
+            rules += SANE_RULES + SENSE_RULES + CODE_RULES
+            rules += (WEB_RULES if web else "") + (STATUS_RULES if status else "")
             if any(m.get("images") for m in messages):
                 rules += PICTURE_RULES
                 if self.cfg.picture_games:
@@ -548,6 +582,14 @@ class Assistant:
         seen: dict[str, list[str]] = {}
         talk = [{"role": "system", "content": f"{base}{rules}\nToday is {time.strftime('%A %d %B %Y, %H:%M')}."},
                 *messages]
+        if online and messages and _WHAT_TO_DO.search(messages[-1]["content"]):
+            notes = ""
+            last = {**messages[-1], "content": NOTES_FIRST + messages[-1]["content"]}
+            for part in self._round([*messages[:-1], last], True, tools=[]):   # with tools it skips the thinking
+                if part.get("waiting"):
+                    yield {"waiting": True}
+                notes += (part.get("message") or {}).get("content") or ""
+            talk[0]["content"] += f"\n\nYour own notes on the last question, not to be shown:\n{notes.strip()}"
         followed: set[str] = set()   # functions whose calls it has seen
         only = project
         if first_search:

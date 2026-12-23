@@ -478,3 +478,20 @@ def test_folders_that_are_gone_leave_the_database(ai, root, tmp_path):
     assert gone not in kept() and str((root / "App 0").resolve()) in kept()
     assert unplugged in kept()      # its parent folder is missing too: maybe a drive that is not plugged in
     assert f"gone, dropped: {gone}" in said
+
+
+def test_what_to_do_gets_private_notes_first(ai):
+    asked = [{"role": "user", "content": "The car wash is near. Should I walk or drive?"}]
+    ai.replies[:] = [says("Needed there: the car"), says("Drive.")]
+    parts = list(ai.answer(asked, online=True))
+    assert "".join(p.get("text", "") for p in parts) == "Drive."
+    assert "Needed there" in ai.asked[0]["messages"][-1]["content"] and "tools" not in ai.asked[0]
+    assert "Needed there: the car" in ai.asked[1]["messages"][0]["content"]
+    assert ai.asked[1]["messages"][-1] == asked[0]
+
+
+def test_a_riddle_is_thought_through_and_a_plain_question_is_not(ai):
+    for question, think in (("My mum has a son. Who is he?", True), ("What is a ship?", False)):
+        ai.replies[:] = [says("x")]
+        list(ai.answer([{"role": "user", "content": question}], online=True))
+        assert ai.asked[-1]["think"] is think

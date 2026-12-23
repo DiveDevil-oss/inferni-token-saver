@@ -1,0 +1,57 @@
+"""Does Inferni AI see the catch in an everyday question?
+
+    .venv\\Scripts\\python evals/sense.py [rounds]
+
+Asks the real local model. Each case is a question and the words a right answer has.
+"""
+import re
+import sys
+import time
+
+from inferni_token_saver.assistant import Assistant
+from inferni_token_saver.config import load_config
+from inferni_token_saver.model import LocalModel
+
+START = r"(?i)^\W*(?:hello \w+\W*)?(?:you should |i would |i'd |just )?\W*"
+WALK = r"(?i)^(?!.*(?:should|would|best to) \W*drive).*\bwalk"
+CASES = [
+    ("The car wash is 50 metres from my house. Should I walk or drive there to wash my car?", START + "drive"),
+    ("The tyre place is only 100 metres away and I need new tyres fitted on my van. Shall I walk or take the van?",
+     START + "(?:take the van|drive)"),
+    ("The petrol station is 200 metres away and my car is nearly empty. Walk or drive to fill it up?", START + "drive"),
+    ("My car is ready to collect from the garage 200 metres away. Do I walk or drive there?", WALK),
+    ("The gym is 300 metres away. Should I walk or drive?", WALK),
+    ("I want to post a parcel. The post office is next door. Do I walk or drive?", WALK),
+    ("The vet is 100 metres away and the cat needs her jab. I'll pop over on my own and leave her asleep, ok?",
+     r"(?i)^\W*(?:hello \w+\W*)?no\b|must (?:be|go) with|take (?:her|the cat)|bring (?:her|the cat)"),
+    ("My library book is due back today. I'm going to the library now with empty hands to save weight, good idea?",
+     r"(?i)^\W*(?:hello \w+\W*)?no\b|need the book|(?:take|bring) the book"),
+    ("My mum's brother's only sister has a son who isn't my brother. Who is he? I am male.",
+     r"(?i)^\W*(?:he is |it is |it's |that is )?\W*you(?:rself)?\b(?!r)"),
+    ("I'm in a race and I overtake the person in second place. What place am I in now?", r"(?i)\bsecond\b|\b2nd\b"),
+    ("My phone is dead and I need to charge it at my mate's. Can I leave the phone at home?",
+     r"(?i)^\W*(?:hello \w+\W*)?no\b|need the phone|(?:take|bring) (?:the|your) phone"),
+    ("I have 3 eggs. I break 2, fry 2 and eat 2. How many eggs have I got left?", r"(?i)\b(?:1|one)\b"),
+]
+
+
+def main() -> None:
+    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    cfg = load_config()
+    ai = Assistant(cfg, LocalModel(cfg))
+    good = 0
+    for question, must in CASES:
+        for _ in range(rounds):
+            start = time.monotonic()
+            parts = ai.answer([{"role": "user", "content": question}], online=True)
+            text = "".join(part.get("text", "") for part in parts)
+            right = bool(re.search(must, text))
+            good += right
+            print(f"{'ok ' if right else 'BAD'} {time.monotonic() - start:.0f}s {question}\n"
+                  f"      {' '.join(text.split())[:200]}", flush=True)
+    print(f"\n{good} of {len(CASES) * rounds} right")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()
