@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import httpx
 
 from .config import Config
+from .oneatatime import Turn
 
 TIMEOUT_S = 600.0          # a long file on a slow PC can take minutes
 PROBE_TIMEOUT_S = 2.0
@@ -104,6 +105,17 @@ class LocalModel:
         return self._backend
 
     # ------------------------------------------------------------ asking it
+    def _post(self, url: str, body: dict, timeout: float) -> httpx.Response:
+        """Send one job, after waiting for the other local AI jobs. The wait counts towards the timeout."""
+        end = time.monotonic() + timeout
+        turn = Turn(self.cfg.data_dir)
+        try:
+            if not turn.enter(timeout):
+                raise ModelError("The local model is still busy with another job. Try again in a minute.")
+            return self.client.post(url, json=body, timeout=max(1.0, end - time.monotonic()))
+        finally:
+            turn.leave()
+
     def chat(self, system: str, user: str, max_tokens: int = 1024,
              timeout: float | None = None, images: list[bytes] | None = None) -> tuple[str, dict[str, int]]:
         """Returns (answer, usage). usage has prompt/answer token counts when the backend reports them.
@@ -125,18 +137,18 @@ class LocalModel:
                 body = {"model": b.model, "messages": msgs, "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
                         "options": {"num_ctx": self.cfg.context_tokens, "temperature": 0,
                                     "num_predict": max_tokens}}
-                r = self.client.post(f"{b.url}/api/chat", json=body, timeout=t)
+                r = self._post(f"{b.url}/api/chat", body, t)
                 if r.status_code == 400 and "think" in r.text.lower():   # model without a thinking switch
                     body.pop("think")
-                    r = self.client.post(f"{b.url}/api/chat", json=body, timeout=t)
+                    r = self._post(f"{b.url}/api/chat", body, t)
                 r.raise_for_status()
                 data = r.json()
                 text = data.get("message", {}).get("content", "")
                 usage = {"prompt": int(data.get("prompt_eval_count") or 0), "answer": int(data.get("eval_count") or 0)}
             else:
-                r = self.client.post(f"{b.url}/v1/chat/completions",
-                                     json={"model": b.model, "messages": msgs, "temperature": 0,
-                                           "max_tokens": max_tokens, "stream": False}, timeout=t)
+                r = self._post(f"{b.url}/v1/chat/completions",
+                               {"model": b.model, "messages": msgs, "temperature": 0,
+                                "max_tokens": max_tokens, "stream": False}, t)
                 r.raise_for_status()
                 data = r.json()
                 text = data["choices"][0]["message"]["content"] or ""
@@ -167,15 +179,15 @@ class LocalModel:
         b = self.backend()
         try:
             if b.kind == "ollama":
-                r = self.client.post(f"{b.url}/api/embed", json={"model": model_name, "input": texts,
-                                                                  "keep_alive": KEEP_ALIVE})
+                r = self._post(f"{b.url}/api/embed", {"model": model_name, "input": texts,
+                                                      "keep_alive": KEEP_ALIVE}, TIMEOUT_S)
                 if r.status_code == 404:
                     raise ModelError(f"Embedding model {model_name!r} isn't installed. With Ollama: "
                                      f"ollama pull {model_name}")
                 r.raise_for_status()
                 vectors = r.json()["embeddings"]
             else:
-                r = self.client.post(f"{b.url}/v1/embeddings", json={"model": model_name, "input": texts})
+                r = self._post(f"{b.url}/v1/embeddings", {"model": model_name, "input": texts}, TIMEOUT_S)
                 r.raise_for_status()
                 vectors = [d["embedding"] for d in r.json()["data"]]
         except httpx.TimeoutException as e:

@@ -25,11 +25,13 @@ from .calls import follow, names_in
 from .config import Config
 from .files import REDACTED, Files, is_secret_file, redact
 from .knowledge import Source, all_sources
-from .model import KEEP_ALIVE, LocalModel, ModelError
+from .model import KEEP_ALIVE, TIMEOUT_S, LocalModel, ModelError
+from .oneatatime import Turn
 from .online import PART_CHARS, addresses, plain, read_status, search_web
 from .repomap import CODE_SUFFIXES
 from .semantic import MAX_FILE_BYTES, SKIP_NAMES, TEXT_SUFFIXES, CodeIndex
 
+WAIT_NOTE_S = 10           # while another job is busy, say so this often: quiet connections get closed on the way
 MOST_ROUNDS = 6            # times it may look something up for one question
 TOOL_CHARS = 8000          # most text from one look-up
 MORE_CHARS = {"search": 12_500, "manuals": 9000,
@@ -453,7 +455,14 @@ class Assistant:
                 "options": {"num_ctx": self.cfg.context_tokens}}
         if tools:
             body["tools"] = tools
+        turn = Turn(self.cfg.data_dir)
         try:
+            waited = 0
+            while not turn.enter(WAIT_NOTE_S):
+                waited += WAIT_NOTE_S
+                if waited >= TIMEOUT_S:
+                    raise ModelError("The local model is still busy with another job. Try again in a minute.")
+                yield {"waiting": True}
             with self.client.stream("POST", f"{self.cfg.ollama_url}/api/chat", json=body) as answer:
                 if answer.status_code != 200:
                     raise ModelError(f"Ollama answered {answer.status_code}")
@@ -470,11 +479,14 @@ class Assistant:
                     raise ModelError("The answer stopped halfway")
         except (httpx.HTTPError, ValueError) as e:
             raise ModelError(f"Ollama is not answering: {e}") from e
+        finally:
+            turn.leave()
 
     def answer(self, messages: list[dict], think: bool = False, rules: str = CHAT_RULES,
                first_search: str = "", project: str = "", material: list[str] | None = None,
                online: bool = False) -> Iterator[dict]:
-        """Yields {"looking": what}, {"thinking": text}, {"text": text}, {"sources": [...]} and at last {"done": True}.
+        """Yields {"waiting": True}, {"looking": what}, {"thinking": text}, {"text": text}, {"sources": [...]}
+        and at last {"done": True}.
         first_search: look this up before the model starts. material: gets all text it looked at.
         online: the owner is asking, so the web, the status page and the owner's name come in, if they are set."""
         web, status = online and bool(self.cfg.web_search), online and bool(self.cfg.status_url)
@@ -520,6 +532,8 @@ class Assistant:
             text = thought = ""
             cut = False
             for part in self._round(talk, think, tools=tools if turn < MOST_ROUNDS else []):
+                if part.get("waiting"):
+                    yield {"waiting": True}
                 message = part.get("message") or {}
                 if message.get("thinking"):
                     thought += message["thinking"]

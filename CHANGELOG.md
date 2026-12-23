@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.3 (2026-12-23)
+- One local AI job at a time, over all chats, hooks and Inferni AI together. Jobs sent at the same moment now wait for each other, so the graphics card never gets several of them at once. A hook that would wait too long gives up in its own time, as before.
+
 ## 0.19.2 (2026-12-23)
 - Moving to a new chat is one click in the Claude desktop app: when a chat is nearly full (or has cost a lot), Claude saves the handoff and puts up a card "Continue: ...". The new chat loads the handoff and archives the old chat. Without such cards Claude asks you to start a new chat, as before.
 

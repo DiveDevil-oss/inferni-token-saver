@@ -465,6 +465,11 @@ gave the same 20/20 on the test set but took 40% longer, because more text is re
 the defaults and `context_tokens = 32768` unless your card is short of memory, in which case the compressed
 cache is the setting to try first.
 
+### One job at a time
+
+All chats, hooks and Inferni AI share one queue for the local model, so the graphics card gets one job at a time.
+Other programs that call Ollama themselves are not in that queue.
+
 ### LM Studio
 
 Download a model in [LM Studio](https://lmstudio.ai), load it, and start the server on the **Developer** tab
