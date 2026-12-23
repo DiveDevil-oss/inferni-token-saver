@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.16.2 (2026-12-23)
+- `--chat --listen ADDRESS`: waits when the PC does not have that address yet (Tailscale still starting after sign-in), instead of stopping.
+
 ## 0.16.1 (2026-12-22)
 - Pictures in the chat: the model says so when it is not sure which game, place or product it sees, instead of naming one as a fact. **`picture_games`**: the games your pictures are mostly from, which it compares with first.
 

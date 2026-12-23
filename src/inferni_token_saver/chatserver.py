@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .assistant import Assistant
@@ -163,3 +165,19 @@ def make_server(assistant: Assistant, host: str = "127.0.0.1", port: int = PORT,
     server = ThreadingHTTPServer((host, port), handler)
     server.daemon_threads = True
     return server
+
+
+def make_server_when_ready(assistant: Assistant, host: str, port: int = PORT,
+                           allow: tuple[str, ...] | list[str] = (), pause: float = 5) -> ThreadingHTTPServer:
+    """make_server, but wait for an address this PC does not have yet: at sign-in Tailscale may still be starting."""
+    told = False
+    while True:
+        try:
+            return make_server(assistant, host, port, allow)
+        except OSError as e:
+            if e.errno != errno.EADDRNOTAVAIL:
+                raise
+            if not told:
+                log(f"chat: waiting for the address {host}")
+                told = True
+            time.sleep(pause)

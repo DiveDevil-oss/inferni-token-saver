@@ -259,8 +259,8 @@ def main(argv: list[str] | None = None) -> int:
         from .model import LocalModel, ModelError
         assistant = Assistant(cfg, LocalModel(cfg))
         if args.chat:
-            from .chatserver import PORT, make_server
-            server = make_server(assistant, args.listen, PORT, args.allow)
+            from .chatserver import PORT, make_server_when_ready
+            server = make_server_when_ready(assistant, args.listen, PORT, args.allow)
             log(f"Inferni AI chat: http://{args.listen}:{PORT}")
             try:
                 server.serve_forever()

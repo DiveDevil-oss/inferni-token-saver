@@ -1,4 +1,5 @@
 """Inferni AI: looking things up, what it may not see, the chat for the page, ask_ai, the note at the usage limit."""
+import errno
 import http.client
 import json
 import subprocess
@@ -106,6 +107,21 @@ def test_private_hides(text):
                                   "test_find_anything_looks_in_projects_and_handoffs", "std::vector", "1-40, 41-80"])
 def test_private_leaves_normal_text(text):
     assert private(text) == text
+
+
+def test_chat_waits_for_an_address_that_is_not_there_yet(monkeypatch):
+    tries = [OSError(errno.EADDRNOTAVAIL, "no such address yet")] * 2 + ["server"]
+
+    def make(*args):
+        one = tries.pop(0)
+        if isinstance(one, OSError):
+            raise one
+        return one
+    monkeypatch.setattr(chatserver, "make_server", make)
+    assert chatserver.make_server_when_ready(None, "100.64.0.1", pause=0) == "server"
+    tries[:] = [OSError(errno.EADDRINUSE, "taken")]
+    with pytest.raises(OSError, match="taken"):
+        chatserver.make_server_when_ready(None, "100.64.0.1", pause=0)
 
 
 @pytest.fixture
