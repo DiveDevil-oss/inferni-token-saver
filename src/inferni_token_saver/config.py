@@ -33,7 +33,7 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "fast_model", "embed_model", "ai_page", "owner_name", "web_search", "status_url", "picture_games",
          "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
          "cache_days", "vision_model", "code_model", "clean_web", "render_js", "scan_max_pages",
-         "doc_guard", "describe_screenshots", "screenshot_seconds"}
+         "doc_guard", "describe_screenshots", "screenshot_seconds", "manuals"}
 
 
 class ConfigError(ValueError):
@@ -90,6 +90,8 @@ class Config:
     # embed_model: for find_code (search by meaning). cache_days: how long local-model answers are reused.
     fast_model: str = ""
     embed_model: str = "embeddinggemma"
+    # manuals: extra library manuals for --manuals, each "name = owner/repo branch folder"
+    manuals: list[str] = field(default_factory=list)
     # Inferni AI's chat only. owner_name: what it calls the owner. web_search: a search region, for example "uk-en"
     # ("" = no web). status_url: a page of your own that gives the live state of apps and computers as JSON.
     # picture_games: the games your pictures are mostly from, for example "Sea of Thieves, DayZ".
@@ -175,6 +177,10 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(raw_roots, list) or not all(isinstance(r, str) and r for r in raw_roots):
             raise ConfigError('roots must be a list of folders, for example roots = ["C:/Users/me/projects"]')
         cfg.roots = [_path(r, base) for r in raw_roots]
+    if "manuals" in data:
+        if not isinstance(data["manuals"], list) or not all(isinstance(m, str) for m in data["manuals"]):
+            raise ConfigError('manuals must be a list, like manuals = ["pytest = pytest-dev/pytest main doc/en"]')
+        cfg.manuals = data["manuals"]
     for key in ("fast_model", "embed_model", "vision_model", "code_model", "ai_page", "owner_name", "web_search",
                 "status_url", "picture_games"):
         if key in data:

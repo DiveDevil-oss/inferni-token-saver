@@ -601,6 +601,56 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
         out["savings"] = savings.record("ask_ai", source, _out_tokens(out))
         return out
 
+    def checked(work, *args) -> dict[str, object]:
+        try:
+            return work(*args)
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
+            raise ToolError(str(e)[:400]) from e
+
+    @mcp.tool(annotations=ro)
+    @tracked
+    def check_code(
+        path: Annotated[str, Field(description="Full path to a git project folder")],
+        everything: Annotated[bool, Field(description="All files, not only the changed ones")] = False,
+    ) -> dict[str, object]:
+        """Find real mistakes (ruff, node --check) and leaked secrets (gitleaks) in the files you changed, in
+        seconds, without a model. Run it before every commit."""
+        from .checks import check_code as run
+        return checked(run, guard(files.resolve, path, "dir"), everything)
+
+    @mcp.tool(annotations=ro)
+    @tracked
+    def find_structure(
+        path: Annotated[str, Field(description="Full path to a folder")],
+        pattern: Annotated[str, Field(description="Code with $NAME for one part and $$$ for any number, "
+                                                  "e.g. 'subprocess.run($$$, shell=True)'")],
+        language: Annotated[str, Field(description="python, javascript, typescript, tsx, rust, html, css...")],
+    ) -> dict[str, object]:
+        """Search code by its shape (ast-grep): every call, function or import that looks like the pattern, however
+        it is spaced or split over lines. For plain words use search_files."""
+        from .checks import find_structure as run
+        return checked(run, guard(files.resolve, path, "dir"), pattern, language)
+
+    @mcp.tool(annotations=ro)
+    @tracked
+    def find_docs(
+        question: Annotated[str, Field(description="What you want to know, with the function or option if known")],
+        library: Annotated[str, Field(description="Which manual, e.g. discord.js; empty = all")] = "",
+        max_results: Annotated[int, Field(ge=1, le=10)] = 3,
+    ) -> dict[str, object]:
+        """Look something up in the library manuals kept on this computer (discord.js, discord.py, FastAPI, Node,
+        Python, PowerShell, Ollama...). Exact text of the right version: use it before memory or the web."""
+        from . import manuals
+        from .semantic import CodeIndex
+        there = manuals.sources(cfg.data_dir)
+        chosen = manuals.pick(there, library)
+        if not chosen:
+            names = ", ".join(s.root.name for s in there)
+            raise ToolError(f"No manual for {library!r}. There are: {names}" if there else
+                            "No manuals yet. Get them with: python -m inferni_token_saver --manuals")
+        return guard(CodeIndex(files, model, cfg.embed_model, cfg.data_dir).search_all, chosen, question,
+                     max_results, 2000)
+
     @mcp.tool(annotations=ro)
     @tracked
     def find_anything(

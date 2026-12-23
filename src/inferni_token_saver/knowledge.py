@@ -17,8 +17,8 @@ from pathlib import Path
 
 DB_NAME = "search.db"      # not knowledge.db: a copy of an older version still running would empty a changed one
 POOL = 100                 # how many of the best by meaning and by words are joined
-WORDS_WEIGHT = 2.0         # how much the words count next to the meaning; measured with evals/search_quality.py
-RANK_SOFTENER = 20         # higher = the first places count less
+WORDS_WEIGHT = 0.75        # how much the words count next to the meaning; measured with evals/search_quality.py
+RANK_SOFTENER = 10         # higher = the first places count less
 _STOP = frozenset("a an and are as at be been but by can did do does for from had has have how i if in into is it its "
                   "me my no not of on or our so that the their them then there these they this to was we were what "
                   "when where which who why will with would you your".split())
@@ -176,6 +176,10 @@ class KnowledgeDB:
             for place, i in enumerate(ids):
                 score[i] = score.get(i, 0.0) + weight * RANK_SOFTENER / (RANK_SOFTENER + place)
         most = sum(weight for _ids, weight in lists)
+        if vector:      # a chunk without a vector can't score on meaning: its words count for both
+            for i in lists[0][0]:
+                if db.execute("SELECT vector IS NULL FROM chunks WHERE id = ?", (i,)).fetchone()[0]:
+                    score[i] *= most / WORDS_WEIGHT
         best = sorted(score, key=lambda i: -score[i])[:limit]
         return [(score[i] / most, *db.execute("SELECT source, rel, first, last FROM chunks WHERE id = ?",
                                               (i,)).fetchone()) for i in best]

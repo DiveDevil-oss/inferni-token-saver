@@ -146,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="bring the search database (projects, handoffs, notes) up to date, then exit")
     ap.add_argument("--scan-projects", action="store_true",
                     help="rescan the workspace and rewrite PROJECTS.md, then exit")
+    ap.add_argument("--manuals", nargs="*", metavar="NAME",
+                    help="fetch or refresh the library manuals for find_docs from GitHub (all, or just these) and stop")
     ap.add_argument("--repo-check", action="store_true",
                     help="list uncommitted and unpushed work, merged branches and outdated README lines, then exit")
     ap.add_argument("--missing-repos", action="store_true",
@@ -329,6 +331,30 @@ def main(argv: list[str] | None = None) -> int:
         sources = all_sources(cfg.workspace, cfg.data_dir, Path.home() / ".claude")
         print(CodeIndex(Files(cfg.roots), LocalModel(cfg), cfg.embed_model, cfg.data_dir).fill(sources, print))
         return 0
+    if args.manuals is not None:
+        import subprocess
+
+        from . import manuals
+        from .files import Files
+        from .model import LocalModel
+        from .semantic import CodeIndex
+        cfg = load_config(args.config)
+        failed = 0
+        try:
+            todo = [m for m in manuals.wanted(cfg.manuals) if not args.manuals or m.name in args.manuals]
+        except ValueError as e:
+            print(e)
+            return 1
+        for m in todo:
+            try:
+                manuals.fetch(m, cfg.data_dir / "manuals")
+                print(f"{m.name}: fetched ({m.repo} {m.ref})", flush=True)
+            except (OSError, subprocess.SubprocessError) as e:
+                failed += 1
+                print(f"{m.name}: not fetched, an older copy stays: {e}", flush=True)
+        index = CodeIndex(Files(cfg.roots), LocalModel(cfg), cfg.embed_model, cfg.data_dir)
+        print(index.fill(manuals.sources(cfg.data_dir), print))
+        return 1 if failed or not todo else 0
     if args.repo_check or args.missing_repos:
         from .repocheck import RepoCheckError, missing_repos, report
         if not cfg.workspace:

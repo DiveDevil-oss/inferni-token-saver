@@ -34,7 +34,9 @@ docs = ["pypdfium2>=4.30", "markitdown[docx,pptx,xlsx,xls]>=0.1"]
 web = ["trafilatura>=2.0"]
 js = ["playwright>=1.45"]
 search = ["ddgs>=9"]
-all = ["inferni-token-saver[docs,web,js,search]"]
+check = ["ruff>=0.6", "ast-grep-cli>=0.30"]
+fast = ["numpy>=1.26"]
+all = ["inferni-token-saver[docs,web,js,search,check,fast]"]
 
 [project.urls]
 Homepage = "https://github.com/DiveDevil-oss/inferni-token-saver"

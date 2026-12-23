@@ -20,6 +20,7 @@ from pathlib import Path
 
 import httpx
 
+from . import manuals
 from .calls import follow, names_in
 from .config import Config
 from .files import REDACTED, Files, is_secret_file, redact
@@ -31,7 +32,8 @@ from .semantic import MAX_FILE_BYTES, SKIP_NAMES, TEXT_SUFFIXES, CodeIndex
 
 MOST_ROUNDS = 6            # times it may look something up for one question
 TOOL_CHARS = 8000          # most text from one look-up
-MORE_CHARS = {"projects": 12_000, "readmes": 12_000}   # these cover every project: cut short, the last ones go missing
+MORE_CHARS = {"search": 12_500, "manuals": 9000,
+              "projects": 12_000, "readmes": 12_000}   # these cover every project: cut short, the last ones go missing
 README_LINES = 60          # how far into a README it looks for the start of the text
 READ_LINES = 120
 RESERVED_TOKENS = 18_000   # room for look-ups and the answer; the rest is for the chat itself
@@ -93,8 +95,11 @@ def _tool(name: str, about: str, needed: tuple[str, ...] = (), /, **fields: str)
 
 
 TOOLS = [
-    _tool("search", "Search all projects, handoffs, notes and rules by meaning.", ("question",),
+    _tool("search", "Search all projects, handoffs, notes and rules by meaning and by words.", ("question",),
           question="What to find, in plain words", project="Only this project folder name (optional)"),
+    _tool("manuals", "Look up how a library works in its own manual (discord.js, discord.py, FastAPI, Node, Python, "
+          "PowerShell, Ollama). Use it before you explain or write code that uses one.", ("question",),
+          question="What to find, with the function name if known", library="Which one, e.g. discord.js (optional)"),
     _tool("read", f"Read up to {READ_LINES} lines of a file that search named.", ("path",),
           path="Full path as search gave it", start="First line, 1 = top"),
     _tool("projects", "The list of projects: what each is, its state and next steps.",
@@ -231,7 +236,17 @@ class Assistant:
                 except OSError:
                     continue
                 seen.setdefault(r["path"], []).append(r["lines"])
-                shown.append(f"{r['path']} ({r['from']}, changed {changed}):\n" + "\n".join(lines)[:1300])
+                shown.append(f"{r['path']} ({r['from']}, changed {changed}):\n" + "\n".join(lines)[:2000])
+            return "\n\n".join(shown) or "Nothing found."
+        if name == "manuals":
+            there = manuals.sources(self.cfg.data_dir)
+            chosen = manuals.pick(there, given("library"))
+            if not chosen or not given("question"):
+                return "Give a question. Manuals: " + (", ".join(s.root.name for s in there) or "none on this computer")
+            shown = []
+            for r in self.index.search_all(chosen, given("question"), 4, text_chars=2000)["results"]:
+                seen.setdefault(r["path"], []).append(r["lines"])
+                shown.append(f"{r['path']} (manual, lines {r['lines']}):\n{r['text']}")
             return "\n\n".join(shown) or "Nothing found."
         if name == "read":
             p = self.readable(given("path"))

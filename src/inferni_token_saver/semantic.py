@@ -28,7 +28,7 @@ BATCH = 32
 TEXT_SUFFIXES = {".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".css", ".scss", ".md",
                  ".txt", ".toml", ".ini", ".cfg", ".yaml", ".yml", ".json", ".ps1", ".psm1", ".bat", ".cmd", ".sh",
                  ".go", ".rs", ".java", ".kt", ".cs", ".c", ".h", ".cpp", ".hpp", ".rb", ".php", ".lua", ".sql",
-                 ".vue", ".svelte"}
+                 ".vue", ".svelte", ".mdx", ".rst"}
 SKIP_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock", "Cargo.lock"}
 
 
