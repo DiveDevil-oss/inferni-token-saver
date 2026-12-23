@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.0 (2026-12-23)
+- Inferni AI's chat works out sums, dates and counts with exact tools instead of in its head (it said 8 days until Christmas on 23 December). New rules: it checks again when you say it is wrong and does not agree just to please, says when it is not sure, and uses UK English and dates. `ask_ai` is unchanged. `evals/sane.py` asks the real model.
+
 ## 0.19.3 (2026-12-23)
 - One local AI job at a time, over all chats, hooks and Inferni AI together. Jobs sent at the same moment now wait for each other, so the graphics card never gets several of them at once. A hook that would wait too long gives up in its own time, as before.
 

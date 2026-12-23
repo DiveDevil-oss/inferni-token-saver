@@ -338,6 +338,8 @@ longer than `screenshot_seconds` (default 30), next to the one above:
   that gives the live state of apps and computers as JSON), `owner_name` (what it calls you) and
   `picture_games` (the games your pictures are mostly from, to help it name the right one). It opens only pages
   that its own search gave or that you typed, and never addresses on your own network. Messages may carry `images`.
+- The chat works out sums, dates and counts with exact tools, never in its head, and checks again when you say it is
+  wrong. `evals/sane.py` tests this on your own model.
 
 ```json
 {

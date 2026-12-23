@@ -282,6 +282,16 @@ def test_knows_the_owner_and_searches(ai, cfg, monkeypatch):
     assert parts[-2]["sources"] == ["https://shop.example/pi/"]
 
 
+def test_sums_are_worked_out_for_the_owner_only(ai):
+    parts = ask(ai, wants("sum", sum="17 * 23"), wants("sum", sum="open('x')"), says("391"), online=True)
+    assert parts[0] == {"looking": "sum: 17 * 23"}
+    assert ai.asked[1]["messages"][-1]["content"] == "17 * 23 = 391"
+    assert "did not work" in ai.asked[2]["messages"][-1]["content"]
+    assert {"sum", "dates", "count"} <= tools_of(ai.asked[0])
+    ask(ai, says("x"))
+    assert not tools_of(ai.asked[-1]) & {"sum", "dates", "count"}
+
+
 def test_picture_rules_only_with_a_picture(ai, cfg):
     cfg.picture_games = "Game One"
     for message, online in (({}, True), ({"images": ["x"]}, False), ({"images": ["x"]}, True)):
