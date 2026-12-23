@@ -200,6 +200,16 @@ def all_sources(workspace: Path | None, data_dir: Path, claude_dir: Path) -> lis
         out.append(Source(str(root), "handoff", root))
     if claude_dir.is_dir():
         root = claude_dir.resolve()
-        notes = [p for p in sorted(root.glob("projects/*/memory/*.md")) if "scratch-workspaces" not in str(p)]
+        # One real file can be reached through two folders (a junction), and chats without a project folder keep
+        # their notes in a scratch folder, sometimes a copy of a project's note: each text once, projects first.
+        notes, seen = [], set()
+        for p in sorted(root.glob("projects/*/memory/*.md"), key=lambda p: ("scratch-workspaces" in str(p), str(p))):
+            try:
+                text = p.read_bytes()
+            except OSError:
+                continue
+            if text not in seen:
+                seen.add(text)
+                notes.append(p)
         out.append(Source(f"{root}|notes", "memory and rules", root, [*root.glob("CLAUDE.md"), *notes]))
     return out

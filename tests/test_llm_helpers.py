@@ -322,3 +322,16 @@ def test_auto_handoff_with_local_model_note(tmp_path, model, fake):
                          "test", writer=make_writer(model, 5))
     text = (tmp_path / "h" / (saved["saved"] + ".md")).read_text(encoding="utf-8")
     assert "spike timer fixed" in text and "fix the spike timer" in text
+
+
+def test_notes_of_chats_without_a_folder_count_and_copies_show_once(tmp_path):
+    from inferni_token_saver.knowledge import all_sources
+    for folder, name, text in (("E--Home", "zoom.md", "75%"), ("C--Home", "zoom.md", "75%"),
+                               ("A-scratch-workspaces-1", "zoom.md", "75%"),
+                               ("A-scratch-workspaces-1", "restart.md", "restart is fine")):
+        memory = tmp_path / "projects" / folder / "memory"
+        memory.mkdir(parents=True, exist_ok=True)
+        (memory / name).write_text(text)
+    notes = all_sources(None, tmp_path / "data", tmp_path)[0].only
+    assert [(p.parent.parent.name, p.name) for p in notes] == [("C--Home", "zoom.md"),
+                                                              ("A-scratch-workspaces-1", "restart.md")]

@@ -114,3 +114,13 @@ def test_ordinary_points_are_not_removed_for_sharing_a_word_with_a_rejected_one(
               "- A relay started for GET /vnc/mini-1 [L3]")
     claims = check_answer(None, answer, Source(LOG))
     assert [c.status for c in claims] == [UNVERIFIED, VERIFIED]
+
+
+def test_a_runaway_list_of_line_numbers_is_cut_short():
+    from inferni_token_saver.grounded import split_claims
+    many = ", ".join(f"L{n}" for n in range(1, 400))
+    for text in (f"* Check [{many}]", f"* Check [{many}, L"):
+        claim = split_claims(text)[0]
+        assert claim.raw == "* Check [L1, L2, L3, L4, L5]"
+        assert len(claim.refs) == 5 and claim.text == "Check"
+    assert split_claims("* Fine [L1, L2-L4]")[0].raw == "* Fine [L1, L2-L4]"

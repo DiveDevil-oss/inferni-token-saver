@@ -29,6 +29,8 @@ _WORD = re.compile(r"`[^`\n]{2,60}`|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|\d+")
 _REF = re.compile(r"\[\s*(?:L|lines?\s*)?\d+(?:\s*[-–]\s*L?\d+)?(?:\s*[,;]\s*(?:L|lines?\s*)?\d+"
                   r"(?:\s*[-–]\s*L?\d+)?)*\s*\]", re.IGNORECASE)
+MOST_REFS = 5              # line numbers kept for one point
+_REF_LIST = re.compile(r"\[\s*L?\d[\dL\s,;–-]*(?:\]|$)", re.IGNORECASE)
 _RANGE = re.compile(r"(\d+)(?:\s*[-–]\s*L?(\d+))?")
 _ABBREV = re.compile(r"(?i)\b(?:e\.g|i\.e|etc|vs|approx)\.?(?=\W|$)")
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
@@ -166,11 +168,18 @@ class Claim:
     guess: bool = False
 
 
+def _short_refs(m: re.Match) -> str:
+    """The model can get stuck and list hundreds of line numbers, sometimes without ever closing the bracket."""
+    numbers = [n for n in re.split(r"\s*[,;]\s*", m.group(0).strip("[] ")) if any(ch.isdigit() for ch in n)]
+    return m.group(0) if len(numbers) <= MOST_REFS else f"[{', '.join(numbers[:MOST_REFS])}]"
+
+
 def split_claims(answer: str) -> list[Claim]:
     claims = []
     for line in answer.splitlines():
         if not line.strip():
             continue
+        line = _REF_LIST.sub(_short_refs, line)
         refs = []
         for m in _REF.finditer(line):
             for a, b in _RANGE.findall(m.group(0)):

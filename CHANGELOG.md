@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.1 (2026-12-23)
+- Inferni AI and `find_anything` now also know the notes made in chats without a project folder, and show a note that is reachable through two folders only once.
+- Fixed: a summary could end in hundreds of line numbers when the local model got stuck. At most 5 are kept for each point.
+
 ## 0.19.0 (2026-12-23)
 - Browser screenshots cost less: the same picture again becomes one line of text, and full-size ones are made smaller (`screenshot_width`, default 1100). Zooms and calls that set `scale` are left alone. Add `computer|browser_batch` to the PostToolUse matcher (see the README).
 - The count of files read by hand after `ask_ai` now also says which questions those were (`token_savings`), so weak answers can be found.
