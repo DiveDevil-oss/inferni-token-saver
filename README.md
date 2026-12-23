@@ -171,12 +171,16 @@ Switch it off with `auto_handoff = false`, or change when reminders come with `h
 Claude suggests continuing in a fresh chat **only once the context is 85% full**, not just because a chat is
 long or a task is done. A tool can't see the chat, so this uses a Claude Code hook: before each message it reads
 how many tokens Claude's latest reply used (from the chat transcript) and, at 85% or more, tells Claude to save
-a handoff and suggest a fresh chat. Below that it does nothing and costs nothing.
+a handoff and offer the move to a new chat. Below that it does nothing and costs nothing.
+
+In the Claude desktop app the move is **one click**: Claude puts up a card "Continue: ...". Click it and a new chat
+opens, loads the handoff, says what is next and archives the old chat (you can bring it back from the Archived
+list). Where Claude can't make that card, it asks you to start a new chat and say *"continue from my handoff"*.
 
 It also watches what the chat **costs**: every reply re-reads the whole chat, so a long chat with many tool calls
 can process tens of millions of tokens while its context is still far from full (one 192-reply session processed
 41M). Each time the chat passes another `new_chat_after_tokens` (default 10,000,000; `0` turns it off), Claude is
-told to finish the current piece of work, save a handoff and suggest a fresh chat. It reminds once per step.
+told to finish the current piece of work, save a handoff and offer the same move. It reminds once per step.
 
 Searches also accept `{a,b}` braces and folder patterns in `glob`, e.g. `*.{js,ts}`, `sim/public/*.js`, `**/*.html`.
 

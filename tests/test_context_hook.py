@@ -36,7 +36,15 @@ def test_reminder_at_85_percent(tmp_path):
     out = context_reminder({"transcript_path": str(p)}, 200_000, 85)
     note = out["hookSpecificOutput"]["additionalContext"]
     assert out["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-    assert "86% full" in note and "save_handoff" in note and "fresh chat" in note
+    assert "86% full" in note and "save_handoff" in note
+
+
+def test_reminder_describes_the_one_click_move(tmp_path):
+    p = transcript(tmp_path, reply(172_000))
+    note = context_reminder({"transcript_path": str(p)}, 200_000, 85)["hookSpecificOutput"]["additionalContext"]
+    for part in ("start_session", "own_initiative", "Continue: <work>", 'get_session "self"', "load_handoff",
+                 "archive_session", "Only one card per chat", "continue from my handoff"):
+        assert part in note
 
 
 def test_missing_or_empty_transcript_gives_no_reminder(tmp_path):

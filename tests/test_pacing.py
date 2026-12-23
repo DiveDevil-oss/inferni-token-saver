@@ -54,7 +54,7 @@ def test_cost_reminder_once_per_budget(tmp_path):
     assert context_reminder(hook, 1_000_000, 85, budget=2_000_000, state_dir=state) is None
     _transcript(t, [50_000] * 50)          # 2.5M: first reminder
     out = context_reminder(hook, 1_000_000, 85, budget=2_000_000, state_dir=state)
-    assert "fresh chat" in out["hookSpecificOutput"]["additionalContext"]
+    assert "start_session" in out["hookSpecificOutput"]["additionalContext"]
     assert context_reminder(hook, 1_000_000, 85, budget=2_000_000, state_dir=state) is None   # not again
     _transcript(t, [50_000] * 90)          # 4.5M: next step
     assert context_reminder(hook, 1_000_000, 85, budget=2_000_000, state_dir=state) is not None

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.19.2 (2026-12-23)
+- Moving to a new chat is one click in the Claude desktop app: when a chat is nearly full (or has cost a lot), Claude saves the handoff and puts up a card "Continue: ...". The new chat loads the handoff and archives the old chat. Without such cards Claude asks you to start a new chat, as before.
+
 ## 0.19.1 (2026-12-23)
 - Inferni AI and `find_anything` now also know the notes made in chats without a project folder, and show a note that is reachable through two folders only once.
 - Fixed: a summary could end in hundreds of line numbers when the local model got stuck. At most 5 are kept for each point.

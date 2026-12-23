@@ -11,6 +11,19 @@ from pathlib import Path
 
 TAIL_BYTES = 2_000_000  # the last reply is near the end; don't read a huge transcript whole
 
+# The one-click move to a new chat. The user starting the card is their OK to archive the old chat; the new chat
+# does it, because archiving yourself ends the conversation.
+MOVE = (
+    "put up one card with start_session (if it isn't loaded: ToolSearch \"select:mcp__ccd_session__start_session,"
+    "mcp__ccd_session_mgmt__get_session\"): initiation own_initiative, context fresh, use_worktree false when work is "
+    "uncommitted or on this checkout's branch, title \"Continue: <work>\". Its brief names the handoff's title and "
+    "this chat's session id and title (get_session \"self\"), states that the user agrees to archiving this old chat "
+    "by starting the card, and says: load the handoff with load_handoff, say in one line what is next, archive that "
+    "old chat (archive_session) and no other, then carry on. Tell the user in one line to click the card. Only one "
+    "card per chat: if you already put it up, just keep the handoff up to date. If start_session isn't available, "
+    "tell the user in one line to start a new chat and say: continue from my handoff '<title>'."
+)
+
 
 def context_used(transcript: Path) -> int | None:
     """Tokens in the context at Claude's latest reply in this chat (not counting sub-agents), or None."""
@@ -65,7 +78,7 @@ def chat_cost(transcript: Path) -> tuple[int, int] | None:
 
 
 def _cost_note(path: Path, budget: int, state_dir: Path | None) -> str | None:
-    """Once per `budget` tokens processed: suggest a fresh chat after the current piece of work."""
+    """Once per `budget` tokens processed: offer the move to a new chat after the current piece of work."""
     if budget <= 0:
         return None
     cost = chat_cost(path)
@@ -89,7 +102,7 @@ def _cost_note(path: Path, budget: int, state_dir: Path | None) -> str | None:
     return (f"Inferni Token Saver: this chat has processed about {processed / 1e6:.1f}M tokens over {replies} "
             "replies. Every reply re-reads the whole chat, so a long chat costs far more than its size suggests. "
             "Finish the current piece of work, save a handoff with save_handoff (reuse the same title), then "
-            "suggest in one line that the user continues in a fresh chat with load_handoff.")
+            + MOVE)
 
 
 def context_reminder(hook_input: dict, window: int, percent: int, budget: int = 0,
@@ -110,5 +123,5 @@ def context_reminder(hook_input: dict, window: int, percent: int, budget: int = 
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}
     note = (f"Inferni Token Saver: this chat's context is about {share}% full ({used:,} of {window:,} tokens). "
             "Save a handoff now with save_handoff (reuse the same title to update an earlier one), then, after "
-            "answering, suggest in one line that the user continues in a fresh chat with load_handoff.")
+            "answering, " + MOVE)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}
