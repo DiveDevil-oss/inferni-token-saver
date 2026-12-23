@@ -89,7 +89,7 @@ class Config:
     # model. llm_outline: the read guard asks the local model for a map of big files that have no code outline.
     # embed_model: for find_code (search by meaning). cache_days: how long local-model answers are reused.
     fast_model: str = ""
-    embed_model: str = "embeddinggemma"
+    embed_model: str = "embeddinggemma-2"
     # manuals: extra library manuals for --manuals, each "name = owner/repo branch folder"
     manuals: list[str] = field(default_factory=list)
     # Inferni AI's chat only. owner_name: what it calls the owner. web_search: a search region, for example "uk-en"

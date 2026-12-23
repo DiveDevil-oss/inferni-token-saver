@@ -112,15 +112,35 @@ wouldn't be cheaper.
 | `draft` | First draft of a commit message, docstring, test stub or README text, for Claude to check | Yes |
 | `repo_map` | Ranked map of a project's most-used functions and classes, within a token budget | No |
 | `describe_image` | Local vision model describes a picture or screenshot (file or web address) | Yes (vision model) |
+| `find_docs` | Exact text from library manuals kept on your computer | No (better with an embedding model) |
+| `check_code` | Real mistakes and leaked secrets in the files you changed | No |
+| `find_structure` | Finds code by its shape, e.g. every `run($$$, shell=True)` | No |
 | `delegate` | Local model does a mechanical job on files or a page: extract, list, classify, convert, translate | Yes |
 | `write_code` | Local coding model writes a function, test or boilerplate for Claude to review | Yes (`code_model`) |
 | `record_lesson` | Saves a correction to the coding model's work; lessons are fed into later `write_code` jobs | No |
 
 Answers from the local model are cached by the exact text and question (`cache_days`, default 7): asking the same
-thing about an unchanged file, page or diff again costs nothing and takes no time. `find_code` needs an embedding
-model: `ollama pull embeddinggemma` (or set `embed_model`). `find_anything` asks the same question of every
-project, handoff and memory note at once. Its index is one local database and only changed files
-are indexed again.
+thing about an unchanged file, page or diff again costs nothing and takes no time. `find_anything` asks the
+same question as `find_code` of every project, handoff and memory note at once.
+
+**How search works.** It looks for the meaning and for the words, and joins the two. Meaning needs an embedding model:
+`ollama pull embeddinggemma-2` (or set `embed_model`); without one it still finds words. The index is one local
+database, secrets are blanked before anything goes in, and only changed files are indexed again. Install the `[fast]`
+extra (numpy) for quicker search. Measured on 111 questions about real projects that were not used for tuning
+(`evals/search_quality.py`; the final weights were picked with these results in view):
+
+| | Right file first: commit subjects | plain questions |
+|---|---|---|
+| 0.17 (meaning only, `embeddinggemma`) | 46% | 68% |
+| 0.18 (both, `embeddinggemma-2`) | 58% | 85% |
+
+**Library manuals.** `python -m inferni_token_saver --manuals` keeps the manuals of discord.js, discord.py, Express,
+FastAPI, Node, Python, PowerShell and Ollama on your computer, and `find_docs` searches them. It needs git. Add your
+own: `manuals = ["pytest = pytest-dev/pytest main doc/en"]` (name, repo, branch or tag, folder).
+
+**Checks without a model** (`[check]` extra; [gitleaks](https://github.com/gitleaks/gitleaks) and Node separately):
+`check_code` finds mistakes and leaked secrets in changed files, `find_structure` finds code by its shape. A tool that
+isn't installed is named in the result.
 
 `summarize_file` and `summarize_url` also read PDFs, Word, PowerPoint, Excel, OpenDocument, EPUB and saved
 pages (install the `[docs]` extra). Scanned pages and pictures go to `vision_model` ("" = the main model;

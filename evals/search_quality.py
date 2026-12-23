@@ -30,8 +30,8 @@ from inferni_token_saver.repomap import CODE_SUFFIXES
 from inferni_token_saver.semantic import CodeIndex
 
 TOP = 8
-ASK = ("Someone who has never seen this code wants to find it. Write the one question they would ask, in plain everyday "
-       "English, 8 to 16 words. Do not use any function, variable or file name from it. Only the question.\n\n")
+ASK = ("Someone who has never seen this code wants to find it. Write the one question they would ask, in plain "
+       "everyday English, 8 to 16 words. No function, variable or file name from it. Just the question.\n\n")
 
 
 def commit_questions(root: Path, have: set[str]) -> list[tuple[str, list[str]]]:
@@ -75,7 +75,8 @@ def main() -> None:
             for s in sources:
                 have = {rel for rel in index.db.known(db, s.key) if Path(rel).suffix in CODE_SUFFIXES}
                 cases += [["commits", s.key, q, good] for q, good in commit_questions(s.root, have)]
-                pieces += [(s, *row) for row in db.execute("SELECT rel, first, last FROM chunks WHERE source = ?", (s.key,))
+                pieces += [(s, *row) for row in db.execute("SELECT rel, first, last FROM chunks WHERE source = ?",
+                                                           (s.key,))
                            if row[0] in have and row[2] - row[1] > 12]
             pick = random.Random(1)
             by_project: dict[str, list] = {}
@@ -93,7 +94,8 @@ def main() -> None:
         vectors: list[list[float]] = []
         for i in range(0, len(cases), 32):
             vectors += model.embed([c[2] for c in cases[i:i + 32]], embed, query=True)
-        lists = [(index.db.with_words(db, [c[1]], c[2], knowledge.POOL), index.db.nearest(db, [c[1]], v, knowledge.POOL))
+        lists = [(index.db.with_words(db, [c[1]], c[2], knowledge.POOL),
+                  index.db.nearest(db, [c[1]], v, knowledge.POOL))
                  for c, v in zip(cases, vectors, strict=True)]
         files = dict(db.execute("SELECT id, rel FROM chunks").fetchall())
 

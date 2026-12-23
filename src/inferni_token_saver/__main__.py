@@ -74,8 +74,10 @@ EXAMPLE_CONFIG = """\
 # llm_handoff = true
 # A smaller model for those quick jobs (empty = the main model), e.g. "gemma3:1b".
 # fast_model = ""
-# Embedding model for find_code (ollama pull embeddinggemma), and how long answers are cached.
-# embed_model = "embeddinggemma"
+# Embedding model for find_code (ollama pull embeddinggemma-2), and how long answers are cached.
+# embed_model = "embeddinggemma-2"
+# Extra library manuals for --manuals: name = owner/repo branch folder
+# manuals = ["pytest = pytest-dev/pytest main doc/en"]
 # cache_days = 7
 
 # SessionStart hook: short-answer rules, and a warning when CLAUDE.md or MEMORY.md grow big.

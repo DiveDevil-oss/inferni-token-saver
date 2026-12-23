@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.0 (2026-12-23)
+- Search looks for words as well as meaning and joins the two, in `find_code`, `find_anything` and `ask_ai`. It finds the right file first more often (`evals/search_quality.py`; figures in the README).
+- Default embedding model is now `embeddinggemma-2`: run `ollama pull embeddinggemma-2`. Without an embedding model search still works, by words. The first search indexes everything again, in a new file (`search.db`); `knowledge.db` is no longer used and can be deleted.
+- Long pieces of text are indexed whole (they were cut at 2,000 characters), and projects over 4,000 pieces are searched by words for the rest instead of being cut off.
+- **`find_docs`** and **`--manuals`**: library manuals kept on your computer, also used by Inferni AI. Setting `manuals` adds your own.
+- **`check_code`**: mistakes (ruff, `node --check`) and leaked secrets (gitleaks) in changed files. **`find_structure`**: code by its shape (ast-grep).
+- `ask_ai` reads whole search results instead of the first 1,300 characters.
+
 ## 0.17.0 (2026-12-23)
 - `ask_ai`: a question about several projects ("what is each project?", or two or more names) first reads the start of each one's README, so none is left out.
 - `ask_ai`: follows calls. A function named in the question is read together with the functions it calls, two steps deep. An answer that says "no" about a function is checked once in the same way.
