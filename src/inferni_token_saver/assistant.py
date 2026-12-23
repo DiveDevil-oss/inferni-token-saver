@@ -97,11 +97,15 @@ is. Say the reason in one short sentence.
 answer that fits all clues.
 - When something is a matter of choice, still say which you would pick and why."""
 
-NOTES_FIRST = """Before this is answered, write four short lines and no answer:
+NOTES_FIRST = """Before this is answered, fill in this form about the question below: five names, one short line each, \
+and write nothing else:
 Goal: what the person wants done.
 Needed there: every person, animal or thing that must be at the place for it to work.
 Where it is now: where each of those is.
-So: what that means for how to go, what to bring or whether it is safe.
+Each choice: for every choice in the question, what is at the place afterwards and what is left behind. Someone who \
+walks brings only what they can carry: a car or van stays where it is unless it is driven. What is \
+not here can't be used.
+So: a choice that leaves something needed behind fails, however short the way is. Name the choice that works.
 
 Question: """
 
@@ -589,7 +593,8 @@ class Assistant:
                 if part.get("waiting"):
                     yield {"waiting": True}
                 notes += (part.get("message") or {}).get("content") or ""
-            talk[0]["content"] += f"\n\nYour own notes on the last question, not to be shown:\n{notes.strip()}"
+            talk[0]["content"] += f"\n\nYour own notes on the last question, not to be shown. A choice that \
+fails in them is not an option, so don't offer it:\n{notes.strip()}"
         followed: set[str] = set()   # functions whose calls it has seen
         only = project
         if first_search:
