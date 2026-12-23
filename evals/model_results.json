@@ -671,5 +671,28 @@
   "write_tok_s": 31,
   "read_tok_s": 206,
   "gpu_percent": 0
+ },
+ {
+  "when": "2026-12-23 12:11",
+  "model": "hf.co/unsloth/flint-v1.1-GGUF:UD-IQ3_XXS",
+  "cpu": false,
+  "think": false,
+  "seed": 1,
+  "load_s": 13.5,
+  "code": "3/5",
+  "hard_code": "0/4",
+  "reason": "0/4",
+  "log": "0/3",
+  "facts": "4/4",
+  "translate": "0/6",
+  "sort": "8/8",
+  "commit": "0/2",
+  "score": 32,
+  "cut": 15,
+  "total_s": 253.3,
+  "write_tok_s": 97,
+  "read_tok_s": 1207,
+  "gpu_percent": 97,
+  "note": "unfair: 15 answers were cut off, it seems to think even when told not to"
  }
 ]
