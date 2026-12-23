@@ -125,10 +125,13 @@ def format_usage(r: dict, top: int = 8) -> str:
 AFTER_ASK_LOG = "after_ask_ai.jsonl"
 
 
-def note_after_ask(data_dir: Path, lines: int = 0, first: bool = False) -> None:
+def note_after_ask(data_dir: Path, lines: int = 0, first: bool = False, question: str = "",
+                   file: str = "") -> None:
     """One line in the log: a question to ask_ai (lines 0), or lines read by hand after it. ``first``: the first
-    read after that question. It never stops the tool call."""
+    read after that question; that row also says what was asked and what was read. It never stops the tool call."""
     row = {"date": time.strftime("%Y-%m-%d"), "lines": lines, "first": first}
+    if first:
+        row |= {"question": question[:300], "file": file[:300]}
     try:
         data_dir.mkdir(parents=True, exist_ok=True)
         with (data_dir / AFTER_ASK_LOG).open("a", encoding="utf-8") as f:
@@ -144,17 +147,22 @@ def after_ask_report(data_dir: Path, days: int = 7, now: float | None = None) ->
         text = (data_dir / AFTER_ASK_LOG).read_text(encoding="utf-8")
     except OSError:
         return None
-    rows = []
+    rows, asked = [], []
     for line in text.splitlines():
         try:
             row = json.loads(line)
             if row["date"] >= since:
                 rows.append((int(row["lines"]), bool(row["first"])))
+                if row.get("question"):
+                    asked.append({"question": row["question"], "then_read": row.get("file") or ""})
         except (ValueError, KeyError, TypeError):
             continue
     questions = sum(not n for n, _first in rows)
     if not questions:
         return None
     lines = sum(n for n, _first in rows)
-    return {"days": days, "questions": questions, "then_read_by_hand": sum(first for _n, first in rows),
+    out = {"days": days, "questions": questions, "then_read_by_hand": sum(first for _n, first in rows),
             "lines_read": lines, "lines_per_question": round(lines / questions)}
+    if asked:
+        out["last_questions_read_after"] = asked[-5:]     # what the local model's answer was not enough for
+    return out

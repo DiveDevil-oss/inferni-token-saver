@@ -196,7 +196,8 @@ def test_reading_after_ask_ai_is_counted(tmp_path):
     guard(tmp_path, call(TS + "summarize_file", path=f))    # another reader took over
     guard(tmp_path, call("Read", file_path=f, offset=200, limit=10))
     assert after_ask_report(tmp_path) == {"days": 7, "questions": 2, "then_read_by_hand": 1, "lines_read": 40,
-                                          "lines_per_question": 20}
+                                          "lines_per_question": 20,
+                                          "last_questions_read_after": [{"question": "x", "then_read": f}]}
 
 
 def test_read_lines_follows_the_range_rule(tmp_path):

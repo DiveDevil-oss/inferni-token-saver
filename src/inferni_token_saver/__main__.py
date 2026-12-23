@@ -178,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
                 or args.compact_hook or args.end_hook or args.limit_hook)
         return 0 if hook else 2
 
+    if hasattr(sys.stdin, "reconfigure"):
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")   # hooks get UTF-8; Windows would read cp1252
+
     if args.context_hook:
         # A hook must never block the user's message: any problem means no reminder.
         try:
@@ -225,6 +228,12 @@ def main(argv: list[str] | None = None) -> int:
                         print(json.dumps(shot))
                         Savings(cfg.data_dir / "savings.json").record("screenshot_describe", saved, 0)
                         return 0
+                from .screens import shrink_screens
+                shot, before, after = shrink_screens(data, cfg.data_dir, cfg.screenshot_width)
+                if shot:
+                    print(json.dumps(shot))
+                    Savings(cfg.data_dir / "savings.json").record("screenshots", before, after)
+                    return 0
                 gist = None
                 if cfg.smart_squash:
                     from .model import fast_model
@@ -242,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
             if cfg.auto_handoff_hooks:
                 from .lifecycle import auto_handoff, log_usage, make_writer
                 data = json.load(sys.stdin)
+                if args.compact_hook:
+                    from .screens import forget
+                    forget(cfg.data_dir, data)
                 writer = None
                 if cfg.llm_handoff:
                     from .model import fast_model

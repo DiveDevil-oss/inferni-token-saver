@@ -272,8 +272,13 @@ the hook only changes what Claude sees, so no command is rewritten and no permis
   `~/.inferni-token-saver/parked/` (kept 3 days) and Claude gets the start, the end, the error-looking lines
   from the middle, and the file's path to Grep or `read_lines`.
 
-Nothing is lost, and running the same command again within ten minutes shows the plain output. Images are never
-touched. Turn it off with `squash = false`.
+Nothing is lost, and running the same command again within ten minutes shows the plain output. Turn it off with
+`squash = false`.
+
+**Screenshots** are the biggest part of browser output. The same hook turns a picture that is exactly the same as the
+last one into one line of text, and makes full-size screenshots `screenshot_width` wide (default 1100, 0 = off;
+needs Pillow, in the `[docs]` extra) with a note on how to get click coordinates from it. A zoom is never made
+smaller, and a call that sets `scale` itself gets its picture exactly as it came.
 
 **Gist from the local model** (`smart_squash`, on by default): when output is cut and a local model is running,
 its 3-line reading (what ran, did it work, and if not the likely cause and fix) goes on top, marked as the local
@@ -294,7 +299,7 @@ about the cut part with `ask_output`.
 {
   "hooks": {
     "PostToolUse": [
-      { "matcher": "Bash|PowerShell|mcp__.*__(get_page_text|read_page|read_console_messages|read_network_requests|javascript_tool|read_logs|find)",
+      { "matcher": "Bash|PowerShell|mcp__.*__(get_page_text|read_page|read_console_messages|read_network_requests|javascript_tool|read_logs|find|computer|browser_batch)",
         "hooks": [ { "type": "command", "command": "inferni-token-saver --post-tool", "timeout": 10 } ] }
     ]
   }

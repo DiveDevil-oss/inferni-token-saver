@@ -33,7 +33,8 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "fast_model", "embed_model", "ai_page", "owner_name", "web_search", "status_url", "picture_games",
          "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
          "cache_days", "vision_model", "code_model", "clean_web", "render_js", "scan_max_pages",
-         "doc_guard", "describe_screenshots", "screenshot_seconds", "manuals"}
+         "doc_guard", "describe_screenshots", "screenshot_seconds", "manuals",
+         "screenshot_width"}
 
 
 class ConfigError(ValueError):
@@ -120,6 +121,8 @@ class Config:
     doc_guard: bool = True
     describe_screenshots: bool = False
     screenshot_seconds: int = 30
+    # Full-size browser screenshots are made this wide before Claude sees them, unless the call sets a scale. 0 = off.
+    screenshot_width: int = 1100
     # Project memory: a folder whose subfolders are your projects. PROJECTS.md is kept up to date there. None = off.
     workspace: Path | None = None
     source: Path | None = None
@@ -210,7 +213,7 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
               "read_guard_lines": (int, 20, 1_000_000), "page_text_max_chars": (int, 500, 10_000_000),
               "squash_max_chars": (int, 1000, 1_000_000), "smart_squash_seconds": (int, 1, 60),
               "cache_days": (int, 0, 365), "scan_max_pages": (int, 0, 500),
-              "screenshot_seconds": (int, 3, 120)}
+              "screenshot_seconds": (int, 3, 120), "screenshot_width": (int, 0, 4000)}
     for key, (kind, lo, hi) in limits.items():
         if key in data:
             v = data[key]

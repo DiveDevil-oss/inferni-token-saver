@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.0 (2026-12-23)
+- Browser screenshots cost less: the same picture again becomes one line of text, and full-size ones are made smaller (`screenshot_width`, default 1100). Zooms and calls that set `scale` are left alone. Add `computer|browser_batch` to the PostToolUse matcher (see the README).
+- The count of files read by hand after `ask_ai` now also says which questions those were (`token_savings`), so weak answers can be found.
+- Fixed: on Windows the hooks read their input in the wrong encoding, so a shrunk output showed `•` and `→` as garbage.
+
 ## 0.18.0 (2026-12-23)
 - Search looks for words as well as meaning and joins the two, in `find_code`, `find_anything` and `ask_ai`. It finds the right file first more often (`evals/search_quality.py`; figures in the README).
 - Default embedding model is now `embeddinggemma-2`: run `ollama pull embeddinggemma-2`. Without an embedding model search still works, by words. The first search indexes everything again, in a new file (`search.db`); `knowledge.db` is no longer used and can be deleted.

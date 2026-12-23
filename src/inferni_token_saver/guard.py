@@ -350,6 +350,7 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
         if name in LOCAL_READERS:
             state.data["by_hand"] = 0
             state.data["after_ask"] = name == "ask_ai"
+            state.data["asked"] = str(args.get("question") or "")[:300] if name == "ask_ai" else ""
             state.save()
             if name == "ask_ai":
                 note_after_ask(state_dir.parent)
@@ -402,7 +403,9 @@ def read_guard(hook_input: dict, state_dir: Path, max_lines: int, page_max_chars
     if out is None:
         state.data["by_hand"] = state.data.get("by_hand", 0) + lines_asked
         if lines_asked and state.data.get("after_ask"):
-            note_after_ask(state_dir.parent, lines_asked, first=state.data["after_ask"] is True)
+            note_after_ask(state_dir.parent, lines_asked, first=state.data["after_ask"] is True,
+                           question=state.data.get("asked", ""),
+                           file=str(args.get("file_path") or "a shell command"))
             state.data["after_ask"] = "read"    # still counting, but this question has been counted as read after
     state.save()
     return out
