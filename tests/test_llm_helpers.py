@@ -233,8 +233,34 @@ def test_find_code_says_how_to_get_the_embedding_model(cfg, root):
         raise httpx.ConnectError("closed")
     m = LocalModel(cfg, client=httpx.Client(transport=httpx.MockTransport(handler)))
     (root / "a.py").write_text("print('hello world, this is long enough')\n", encoding="utf-8")
-    bad = call(cfg, m, "find_code", {"path": str(root), "query": "x"})
-    assert bad.is_error and "ollama pull embeddinggemma" in bad.content[0].text
+    found = call(cfg, m, "find_code", {"path": str(root), "query": "where does it say hello"})
+    assert not found.is_error and "a.py" in found.content[0].text   # found by its words
+    assert "ollama pull embeddinggemma" in found.content[0].text
+
+
+def test_words_and_meaning_are_searched_together(tmp_path):
+    from inferni_token_saver.knowledge import KnowledgeDB
+    db = KnowledgeDB(tmp_path / "s.db", "1")
+    with db.open() as con:
+        db.put(con, "P", "a.py", 1.0, [(1, 9, "def readGuard(): stop", [1.0, 0.0])])
+        db.put(con, "P", "b.py", 1.0, [(1, 9, "colours of the page", [0.0, 1.0])])
+        db.put(con, "P", "c.py", 1.0, [(1, 9, "only words, no vector: parrot", None)])
+        assert db.find(con, ["P"], "where is the read guard?", None, 5)[0][2] == "a.py"
+        assert db.find(con, ["P"], "xyz", [0.0, 1.0], 5)[0][2] == "b.py"
+        assert [r[2] for r in db.find(con, ["P"], "parrot", [1.0, 0.0], 1)] == ["c.py"]
+        assert db.find(con, ["Other"], "parrot", None, 5) == []
+        assert db.find(con, ["P"], '" OR * the', None, 5) == []     # nothing to look for, and no broken search
+        db.put(con, "P", "c.py", 2.0, [(1, 9, "changed", None)])
+        assert db.find(con, ["P"], "parrot", None, 5) == []
+        db.forget(con, "P", ["a.py"])
+        assert db.find(con, ["P"], "guard", None, 5) == []
+
+
+def test_long_lines_are_indexed_whole_and_number_tables_are_not():
+    from inferni_token_saver.semantic import CHUNK_CHARS, _chunks
+    found = _chunks(["word " * 1000 + "parrot"])
+    assert "parrot" in found[-1][2] and all(len(t) <= CHUNK_CHARS and (a, b) == (1, 1) for a, b, t in found)
+    assert _chunks(["0.5, 12, 7, " * 100]) == []
 
 
 # ------------------------------------------------------------------ review_diff and draft

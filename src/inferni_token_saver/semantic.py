@@ -1,25 +1,29 @@
-"""Search by meaning: find_code splits a project's text files into small chunks, has a local embedding model
-turn each into a vector, and returns the chunks closest to a question ("where is the guard re-pointed?").
+"""Search by meaning and by words: find_code splits a project's text files into small chunks, has a local embedding
+model turn each into a vector, indexes their words, and returns the chunks that fit a question best ("where is the
+guard re-pointed?"). Without the embedding model it still finds words.
 
 The index is a local database (knowledge.py), and only files that changed since the last
-search are embedded again.Results are file paths with line ranges and a short preview, so Claude reads only
+search are indexed again. Results are file paths with line ranges and a short preview, so Claude reads only
 those lines.
 """
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
 from .files import Files, is_secret_file, redact
 from .knowledge import DB_NAME, KnowledgeDB, Source
-from .model import LocalModel
+from .model import LocalModel, ModelError
 
 CHUNK_LINES = 40
+CHUNK_CHARS = 2000    # what is embedded of a chunk: a longer one is cut in two, so nothing goes unseen
 MIN_TAIL_LINES = 10  # a shorter last piece is joined to the chunk before it
 MIN_CHUNK_CHARS = 20
-INDEX_VERSION = 3  # bump when chunking or the embedded text changes, so old indexes are rebuilt
+INDEX_VERSION = 4  # bump when chunking or the embedded text changes, so old indexes are rebuilt
 MAX_FILE_BYTES = 300_000
-MAX_CHUNKS = 4000
+MAX_CHUNKS = 4000    # per project searched by meaning; the rest is searched by words only
+MAX_WORD_CHUNKS = 60_000
 BATCH = 32
 TEXT_SUFFIXES = {".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".css", ".scss", ".md",
                  ".txt", ".toml", ".ini", ".cfg", ".yaml", ".yml", ".json", ".ps1", ".psm1", ".bat", ".cmd", ".sh",
@@ -28,18 +32,36 @@ TEXT_SUFFIXES = {".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".
 SKIP_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock", "Cargo.lock"}
 
 
+_DATA = re.compile(r"data:[\w/+.-]+;base64,[A-Za-z0-9+/=]{100,}")
+_START = re.compile(r"(async def|def|class|function|export|const|pub|fn|impl|@|#{1,4} )")
+
+
 def _chunks(lines: list[str]) -> list[tuple[int, int, str]]:
-    """Split into CHUNK_LINES-line chunks. A short tail joins the chunk before it, so a 1-line leftover
-    can't outrank real code on a vague match."""
-    starts = list(range(0, len(lines), CHUNK_LINES))
-    if len(starts) > 1 and len(lines) - starts[-1] < MIN_TAIL_LINES:
-        starts.pop()
-    out = []
-    for i, start in enumerate(starts):
-        end = starts[i + 1] if i + 1 < len(starts) else len(lines)
+    """Pieces of at most CHUNK_LINES lines and CHUNK_CHARS characters: (first line, last line, text). A cut is made
+    before a function, class or heading when one is near. A short tail joins the chunk before it, so a 1-line leftover
+    can't outrank real code on a vague match. Pictures in text and pieces that are nearly all numbers are left out."""
+    lines = [_DATA.sub("data:", line) if len(line) > 100 else line for line in lines]
+    out: list[tuple[int, int, str]] = []
+    start = 0
+    while start < len(lines):
+        end, size = start, 0
+        while end < len(lines) and end - start < CHUNK_LINES and (end == start or size + len(lines[end]) < CHUNK_CHARS):
+            size += len(lines[end]) + 1
+            end += 1
+        left = lines[end:end + MIN_TAIL_LINES]
+        if left and len(left) < MIN_TAIL_LINES and size + sum(map(len, left)) + len(left) <= CHUNK_CHARS:
+            end = len(lines)
+        elif left:
+            for cut in range(end, start + (end - start) * 2 // 3, -1):
+                if _START.match(lines[cut]):
+                    end = cut
+                    break
         text = "\n".join(lines[start:end]).strip()
-        if len(text) > MIN_CHUNK_CHARS:
-            out.append((start + 1, end, text))
+        for at in range(0, len(text), CHUNK_CHARS):     # more than one only for a single very long line
+            piece = text[at:at + CHUNK_CHARS]
+            if len(piece) > MIN_CHUNK_CHARS and sum(map(str.isalpha, piece)) * 5 > len(piece):
+                out.append((start + 1, end, piece))
+        start = end
     return out
 
 
@@ -75,11 +97,12 @@ class CodeIndex:
         return out
 
     def update(self, db, source: Source) -> dict[str, object]:
-        """Bring one source up to date. Files past MAX_CHUNKS are left out, and that is said."""
+        """Bring one source up to date. Past MAX_CHUNKS files are indexed by their words
+        only, past MAX_WORD_CHUNKS they are left out, and both are said."""
         old = self.db.known(db, source.key)
-        todo: list[tuple[str, float, list[tuple[int, int, str]]]] = []
+        todo: list[tuple[str, float, list[tuple[int, int, str]], bool]] = []
         keep: set[str] = set()
-        total = left_out = 0
+        total = left_out = words_only = 0
         for rel, f in self._candidates(source):
             if (f.suffix.lower() not in TEXT_SUFFIXES or f.name in SKIP_NAMES or ".min." in f.name
                     or is_secret_file(f)):
@@ -95,27 +118,46 @@ class CodeIndex:
                     count = len(chunks)
             except OSError:
                 continue
-            if total + count > MAX_CHUNKS:
+            if total + count > MAX_WORD_CHUNKS:
                 left_out += 1
                 continue
+            by_meaning = total + count <= MAX_CHUNKS
+            words_only += not by_meaning
             total += count
             keep.add(rel)
             if chunks is not None:
-                todo.append((rel, st.st_mtime, chunks))
+                todo.append((rel, st.st_mtime, chunks, by_meaning))
         gone = [rel for rel in old if rel not in keep]
         if gone:
             self.db.forget(db, source.key, gone)
-        for rel, mtime, chunks in todo:
+        no_model = ""
+        for rel, mtime, chunks, by_meaning in todo:
             vectors: list[list[float]] = []
-            for i in range(0, len(chunks), BATCH):
-                vectors += self.model.embed([f"{rel}\n{c[2][:2000]}" for c in chunks[i:i + BATCH]],
-                                            self.embed_model)
+            for i in range(0, len(chunks) if by_meaning else 0, BATCH):
+                if not no_model:
+                    try:
+                        vectors += self.model.embed([f"{rel}\n{c[2]}" for c in chunks[i:i + BATCH]],
+                                                    self.embed_model)
+                    except ModelError as e:
+                        no_model = str(e)
+            if no_model and by_meaning:
+                vectors, mtime = [], 0.0    # found by its words for now; the vectors follow once the model is back
             self.db.put(db, source.key, rel, mtime,
-                        [(a, b, v) for (a, b, _t), v in zip(chunks, vectors, strict=True)])
+                        [(*c, v) for c, v in zip(chunks, vectors or [None] * len(chunks), strict=True)])
         out: dict[str, object] = {"files": len(keep), "chunks": total, "updated_now": len(todo)}
+        if no_model:
+            out["by_words_only"] = no_model
+        if words_only:
+            out["files_by_words_only"] = words_only
         if left_out:
             out["files_left_out"] = left_out
         return out
+
+    def _vector(self, query: str) -> list[float] | None:
+        try:
+            return self.model.embed([query], self.embed_model, query=True)[0]
+        except ModelError:
+            return None     # no embedding model: search by words
 
     def _text(self, path: Path, a: int, b: int) -> str:
         try:
@@ -128,8 +170,8 @@ class CodeIndex:
         source = Source(str(root), "project", root)
         with self.db.open() as db:
             indexed = self.update(db, source)
-            qv = self.model.embed([query], self.embed_model, query=True)[0]
-            found = self.db.nearest(db, [source.key], qv, max_results)
+            qv = self._vector(query)
+            found = self.db.find(db, [source.key], query, qv, max_results)
         results = [{"file": rel, "lines": f"{a}-{b}", "score": round(score, 3),
                     "preview": self._text(root / rel, a, b).split("\n")[0][:160]}
                    for score, _s, rel, a, b in found]
@@ -155,9 +197,9 @@ class CodeIndex:
                    text_chars: int = 400) -> dict[str, object]:
         indexed = self.fill(sources)
         by_key = {s.key: s for s in sources}
-        qv = self.model.embed([query], self.embed_model, query=True)[0]
+        qv = self._vector(query)
         with self.db.open() as db:
-            found = self.db.nearest(db, list(by_key), qv, max_results)
+            found = self.db.find(db, list(by_key), query, qv, max_results)
         results = []
         for score, key, rel, a, b in found:
             path = by_key[key].root / rel

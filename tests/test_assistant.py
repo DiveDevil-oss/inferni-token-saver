@@ -384,7 +384,8 @@ def test_every_readme_is_read_for_a_question_about_all_projects(ai, root, questi
     add_projects(root, 14)
     ask(ai, says("ok"), first_search=question)
     seen = told(ai)
-    assert all(f"It does job number {n}." in seen for n in range(14)) and "badge" not in seen
+    assert all(f"It does job number {n}." in seen for n in range(14))
+    assert "badge" not in seen.split("## App 0 (")[1].split("## Lab (")[0]    # the search below it shows raw text
     assert "## Lab (1 .py files)\nNo README." in seen
 
 
@@ -442,7 +443,7 @@ def test_folders_that_are_gone_leave_the_database(ai, root, tmp_path):
             return {r[0] for t in ("files", "chunks") for r in db.execute(f"SELECT source FROM {t}")}
     unplugged = str(tmp_path / "drive" / "App")
     with ai.index.db.open() as db:
-        ai.index.db.put(db, unplugged, "a.py", 1.0, [(1, 2, [1.0])])
+        ai.index.db.put(db, unplugged, "a.py", 1.0, [(1, 2, "a = 1", [1.0])])
     gone = str((root / "App 1").resolve())
     assert gone in kept()
     shutil.rmtree(root / "App 1")
