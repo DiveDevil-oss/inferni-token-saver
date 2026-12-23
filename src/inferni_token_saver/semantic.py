@@ -22,6 +22,7 @@ MIN_TAIL_LINES = 10  # a shorter last piece is joined to the chunk before it
 MIN_CHUNK_CHARS = 20
 INDEX_VERSION = 4  # bump when chunking or the embedded text changes, so old indexes are rebuilt
 MAX_FILE_BYTES = 300_000
+MAX_MANUAL_BYTES = 1_500_000     # one page of a manual can be long (Node's fs)
 MAX_CHUNKS = 4000    # per project searched by meaning; the rest is searched by words only
 MAX_WORD_CHUNKS = 60_000
 BATCH = 32
@@ -109,7 +110,7 @@ class CodeIndex:
                 continue
             try:
                 st = f.stat()
-                if st.st_size > MAX_FILE_BYTES:
+                if st.st_size > (MAX_MANUAL_BYTES if source.kind == "manual" else MAX_FILE_BYTES):
                     continue
                 if rel in old and abs(old[rel][0] - st.st_mtime) < 0.001:
                     chunks, count = None, old[rel][1]

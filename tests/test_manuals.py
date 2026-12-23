@@ -19,6 +19,23 @@ def test_own_lines_replace_the_standard_ones_and_wrong_lines_are_refused():
             manuals.wanted([bad])
 
 
+def test_a_long_page_of_a_manual_is_searched_too(tmp_path):
+    from inferni_token_saver.files import Files
+    from inferni_token_saver.knowledge import Source
+    from inferni_token_saver.model import ModelError
+    from inferni_token_saver.semantic import CodeIndex
+
+    class NoModel:
+        def embed(self, *args, **more):
+            raise ModelError("off")
+    page = tmp_path / "node" / "fs.md"
+    page.parent.mkdir()
+    page.write_text("some text about files\n" * 15_000 + "## copyParrot\ncopies one parrot to another\n")
+    index = CodeIndex(Files([tmp_path]), NoModel(), "x", tmp_path / "data")
+    manual = Source(str(page.parent), manuals.KIND, page.parent)
+    assert "copyParrot" in index.search_all([manual], "copyParrot", 1, 2000)["results"][0]["text"]
+
+
 def test_fetch_keeps_only_the_folder_and_the_old_copy_when_it_fails(tmp_path):
     repo = tmp_path / "up" / "me" / "lib.git"
     (repo / "docs").mkdir(parents=True)
