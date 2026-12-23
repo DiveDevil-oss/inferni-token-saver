@@ -1,9 +1,9 @@
 """Sums, dates and counting for Inferni AI."""
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 
-from inferni_token_saver.sums import between, count, work_out
+from inferni_token_saver.sums import age, between, count, work_out
 
 NOW = datetime(2026, 12, 23, 21, 0)     # a Wednesday
 
@@ -59,6 +59,29 @@ def test_dates(end, start, add, answer):
 def test_dates_that_are_not_there(end, start, add):
     with pytest.raises(ValueError):
         between(end, start, add, NOW)
+
+
+UTC_NOW = datetime(2026, 12, 23, 21, 6, 47, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("born, time, zone, answer", [
+    ("1982-03-14", "02:00", "Europe/Berlin", "As dd:HH:MM:SS: 16355:20:06:47."),
+    ("14th March 1982", "2am", "Europe/London", "As dd:HH:MM:SS: 16355:19:06:47."),
+    ("1982-03-14", "", "Europe/Berlin", "Age now: 44 years and 284 days. In days: 16,355."),
+    ("2000-06-01", "12:00", "Europe/London", "As dd:HH:MM:SS: 9701:10:06:47."),      # born in summer time
+    ("29 February 2024", "", "Europe/London", "Age now: 2 years and 297 days. In days: 1,028."),
+    ("2025-12-24", "", "Europe/London", "Age now: 0 years and 364 days. In days: 364."),
+])
+def test_age(born, time, zone, answer):
+    assert age(born, time, zone, UTC_NOW).endswith(answer)
+
+
+@pytest.mark.parametrize("born, zone, why", [("14 March", "", "ask the owner"), ("2030-01-01", "", "to come"),
+                                             ("1982-03-14", "Hamburg", "time zone"),
+                                             ("1982-03-14", "../x", "time zone")])
+def test_no_age(born, zone, why):
+    with pytest.raises(ValueError, match=why):
+        age(born, "", zone, UTC_NOW)
 
 
 def test_count():

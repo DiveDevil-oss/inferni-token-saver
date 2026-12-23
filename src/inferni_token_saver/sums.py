@@ -6,7 +6,8 @@ import calendar
 import math
 import operator
 import re
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 MOST_CHARS = 300
 MOST_DIGITS = 60          # of a whole number: 9**9**9 would keep the PC busy for ever
@@ -108,6 +109,42 @@ def between(end: str, start: str = "", add: str = "", now: datetime | None = Non
     more = f" ({more})" if weeks else ""
     return f"From {_day(first, False)} to {_day(last, False)}: {_many(abs(days), 'day')}{more}" \
            f"{', in the past' if days < 0 else ''}."
+
+
+def age(born: str, time: str = "", zone: str = "", now: datetime | None = None) -> str:
+    """How old someone or something is, to the second when the time is known, with the time zone of the place."""
+    if not re.search(r"\b\d{4}\b", born):
+        raise ValueError("the year is missing. Do not guess it: ask the owner which year")
+    try:
+        place = ZoneInfo(zone.strip()) if zone.strip() else None
+    except (KeyError, OSError, ValueError) as e:
+        raise ValueError(f"not a time zone: {zone}. Give it as Europe/Berlin") from e
+    now = (now or datetime.now(UTC)).astimezone(place)
+    start, timed = _when(f"{born} {time}".strip(), now.replace(tzinfo=None))
+    # without a place it is this PC's own time zone
+    start = start.replace(tzinfo=place) if place else start.astimezone()
+    if start > now:
+        raise ValueError(f"{_day(start, timed)} is still to come")
+    birthdays = [_birthday(start.date(), y) for y in range(start.year, now.year + 1)]
+    past = [d for d in birthdays if d <= now.date()]
+    years, days = len(past) - 1, (now.date() - past[-1]).days
+    said = (f"Born {_day(start, timed)}{f' ({zone.strip()} time)' if place and timed else ''}. "
+            f"Age now: {_many(years, 'year')} and {_many(days, 'day')}. ")
+    if not timed:
+        return said + f"In days: {(now.date() - start.date()).days:,}."
+    # in UTC, or a change to summer time would count as an hour of age
+    seconds = int((now.astimezone(UTC) - start.astimezone(UTC)).total_seconds())
+    whole, rest = divmod(seconds, 86400)
+    hours, minutes, left = rest // 3600, rest // 60 % 60, rest % 60
+    return said + (f"In days: {_many(whole, 'day')}, {_many(hours, 'hour')}, {_many(minutes, 'minute')} and "
+                   f"{_many(left, 'second')}. As dd:HH:MM:SS: {whole}:{hours:02}:{minutes:02}:{left:02}.")
+
+
+def _birthday(born: date, year: int) -> date:
+    try:
+        return born.replace(year=year)
+    except ValueError:
+        return date(year, 3, 1)     # 29 February
 
 
 def _many(n: int, what: str) -> str:

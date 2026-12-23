@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.20.1 (2026-12-23)
+- Inferni AI works out an age exactly, to the second and with the time zone of the place of birth. When the year is missing it asks for it instead of making one up. It no longer ends with an empty answer.
+
 ## 0.20.0 (2026-12-23)
 - Inferni AI's chat works out sums, dates and counts with exact tools instead of in its head (it said 8 days until Christmas on 23 December). New rules: it checks again when you say it is wrong and does not agree just to please, says when it is not sure, and uses UK English and dates. `ask_ai` is unchanged. `evals/sane.py` asks the real model.
 

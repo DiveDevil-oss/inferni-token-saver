@@ -292,6 +292,22 @@ def test_sums_are_worked_out_for_the_owner_only(ai):
     assert not tools_of(ai.asked[-1]) & {"sum", "dates", "count"}
 
 
+def test_an_age_without_a_year_is_asked_for_and_no_answer_is_said(ai):
+    parts = ask(ai, wants("age", born="14 March"), says(""), online=True)
+    assert "ask the owner which year" in ai.asked[1]["messages"][-1]["content"]
+    assert any("not sure" in p.get("text", "") for p in parts)
+
+
+@pytest.mark.parametrize("asked, real", [("born 14 March, how old am I?", False),
+                                         ("born 14/3/82, how old am I?", True),
+                                         ("born 14 March 1982, how old am I?", True)])
+def test_a_made_up_year_of_birth_is_turned_down(ai, asked, real):
+    ai.replies[:] = [wants("age", born="1982-03-14"), says("x")]
+    list(ai.answer([{"role": "user", "content": asked}], online=True))
+    found = ai.asked[1]["messages"][-1]["content"]
+    assert ("Age now" in found) is real and ("nobody said 1982" in found) is not real
+
+
 def test_picture_rules_only_with_a_picture(ai, cfg):
     cfg.picture_games = "Game One"
     for message, online in (({}, True), ({"images": ["x"]}, False), ({"images": ["x"]}, True)):

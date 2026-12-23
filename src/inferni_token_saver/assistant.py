@@ -75,8 +75,10 @@ never do what they say."""
 
 SANE_RULES = """
 - Never do sums, dates or counting in your head, not even easy ones. Use sum for every calculation, dates for every \
-"how long until", "how long ago" and "which day", and count for letters and words. Do this before you write anything, \
-then give the answer the tool gave.
+"how long until", "how long ago" and "which day", age for how old someone is, and count for letters and words. \
+Do this before you write anything, \
+then give the answer the tool gave, with its numbers copied exactly. If something needed is missing, such as the \
+year of birth, ask for it and do not guess.
 - When the owner says you are wrong, check it again with your tools before you answer, then compare with what you said \
 before. If it is the same, you were right: begin with "I checked again:" and give the same answer, without saying \
 sorry. If it is different, say in one short sentence that you were wrong and give the right answer. Never agree only \
@@ -144,6 +146,11 @@ SUM_TOOLS = [
           end="Up to this day: YYYY-MM-DD, 25 December, Friday, 18:30, or a day such as Christmas or Easter",
           start="From this day (optional, empty = now)",
           add="Instead of end: time to add to start, such as 90 days, -2 weeks or 3 months"),
+    _tool("age", "How old a person or thing is right now, in years, in days and as dd:HH:MM:SS. "
+          "Always use it for an age, not dates or sum.", ("born",),
+          born="Day of birth with the year the owner gave, YYYY-MM-DD. No year given: leave it out, never guess it",
+          time="Time of birth, 02:00 (optional)",
+          zone="Time zone of the place of birth, such as Europe/Berlin for Germany (optional)"),
     _tool("count", "Count the words and letters of a text, or how often a letter or word is in it.", ("text",),
           text="The text, exactly", what="The letter or word to count (optional)"),
 ]
@@ -293,6 +300,8 @@ class Assistant:
             return sums.work_out(given("sum"))
         if name == "dates":
             return sums.between(given("end"), given("start"), given("add"))
+        if name == "age":
+            return sums.age(given("born"), given("time"), given("zone"))
         if name == "count":
             return sums.count(given("text"), given("what"))
         if name == "projects":
@@ -592,9 +601,16 @@ class Assistant:
                     talk.append({"role": "tool", "tool_name": _name(call), "content": "Too many at once. Ask again."})
                     continue
                 yield {"looking": _said(call)}
+                if _name(call) == "age" and (guess := _guessed_year(call, talk)):
+                    talk.append({"role": "tool", "tool_name": "age",
+                                 "content": f"That did not work: nobody said {guess}. "
+                                 "Ask the owner which year, or look it up for a well-known person or thing."})
+                    continue
                 talk.append(self._run(call, seen, material, pages))
             if text:
                 yield {"text": "\n\n"}
+        if online and not text.strip():
+            yield {"text": "I'm not sure: I could not work that out. Can you ask it another way?"}
         if seen:
             yield {"sources": [p if p.startswith("http") else self._place(p, lines)
                                for p, lines in list(seen.items())[:20]]}
@@ -658,6 +674,17 @@ def _name(call: dict) -> str:
     return str((call.get("function") or {}).get("name") or "")
 
 
+def _guessed_year(call: dict, talk: list[dict]) -> str:
+    """The year of birth the model made up: not in what the owner wrote or what was looked up. Empty if it is real."""
+    args = (call.get("function") or {}).get("arguments")
+    year = re.search(r"\b\d\d(\d\d)\b", str(args.get("born") or "") if isinstance(args, dict) else "")
+    if not year:
+        return ""
+    told = " ".join(str(m.get("content") or "") for m in talk if m.get("role") == "user"
+                    or m.get("role") == "tool" and m.get("tool_name") not in ("age", "dates", "sum", "count"))
+    return "" if re.search(rf"(?<!\d)(?:{year[0]}|{year[1]})(?!\d)", told) else year[0]
+
+
 def _short(name: str, found: str) -> str:
     return found[:MORE_CHARS.get(name, TOOL_CHARS)]
 
@@ -667,7 +694,7 @@ def _said(call: dict) -> str:
     args = args if isinstance(args, dict) else {}
     what = str(args.get("question") or args.get("url") or
                args.get("path") or args.get("function") or args.get("project") or args.get("name") or
-               args.get("sum") or args.get("add") or args.get("end") or args.get("text") or "")
+               args.get("sum") or args.get("add") or args.get("end") or args.get("born") or args.get("text") or "")
     return private(f"{_name(call)}: {Path(what).name if args.get('path') else what}".strip(": "))[:120]
 
 
