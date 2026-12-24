@@ -98,7 +98,15 @@ is. Say the reason in one short sentence.
 answer that fits all clues.
 - When something is a matter of choice, still say which you would pick and why."""
 
-NOTES_FIRST = """Before this is answered, fill in this form about the question below: five names, one short line each, \
+NOTES_FIRST = """Before this is answered, write four short lines and no answer:
+Goal: what the person wants done.
+Needed there: every person, animal or thing that must be at the place for it to work.
+Where it is now: where each of those is.
+So: what that means for how to go, what to bring or whether it is safe.
+
+Question: """
+# For the way to go somewhere: the model knew the car had to be there, and still said "walk, it is near"
+WAY_FIRST = """Before this is answered, fill in this form about the question below: five names, one short line each, \
 and write nothing else:
 Goal: what the person wants done.
 Needed there: every person, animal or thing that must be at the place for it to work.
@@ -201,6 +209,7 @@ _MANY = re.compile(r"(?i)\b(?:each|every|all|which|my|our|the|these|both|how man
 _WHAT_TO_DO = re.compile(
     r"(?i)\b(?:should|shall|can) (?:i|we)\b|\bdo (?:i|we)\b.{0,80}\bor\b|\b(?:walk|drive) or \w+|\b(?:good|bad) idea\b|"
     r"\b(?:is it|would it be) (?:ok|okay|safe|worth|better|fine)\b|\b(?:ok|okay|alright)\s*\?")
+_WAY = re.compile(r"(?i)\b(?:walk|drive|cycle)\b")
 _RIDDLE = re.compile(r"(?i)\briddle\b|\bwho (?:is|was|am) (?:he|she|i)\b")
 _NO = re.compile(r"(?i)^\W*no\b|"
                  r"\b(?:(?:does|do|did|is|are|will|can)(?: not|n['\u2019]t)|cannot|can['\u2019]t|never|without)\b")
@@ -591,17 +600,21 @@ class Assistant:
                 *messages]
         if online and messages and _WHAT_TO_DO.search(messages[-1]["content"]):
             notes = ""
-            last = {**messages[-1], "content": NOTES_FIRST + messages[-1]["content"]}
-            thought = 0
-            with closing(self._round([*messages[:-1], last], True, tools=[])) as parts:   # with tools: no thinking
-                for part in parts:
-                    if part.get("waiting"):
-                        yield {"waiting": True}
-                    said = part.get("message") or {}
-                    notes += said.get("content") or ""
-                    thought += len(said.get("thinking") or "")
-                    if thought > NOTES_MOST:
-                        break
+            form = WAY_FIRST if _WAY.search(messages[-1]["content"]) else NOTES_FIRST
+            last = {**messages[-1], "content": form + messages[-1]["content"]}
+            for deep in (True, False):   # cut off while thinking: then the notes without it
+                thought = 0
+                with closing(self._round([*messages[:-1], last], deep, tools=[])) as parts:   # with tools: no thinking
+                    for part in parts:
+                        if part.get("waiting"):
+                            yield {"waiting": True}
+                        said = part.get("message") or {}
+                        notes += said.get("content") or ""
+                        thought += len(said.get("thinking") or "")
+                        if thought > NOTES_MOST:
+                            break
+                if notes.strip():
+                    break
             if notes.strip():
                 talk[0]["content"] += f"\n\nYour own notes on the last question, not to be shown. A choice that \
 fails in them is not an option, so don't offer it:\n{notes.strip()}"

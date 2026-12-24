@@ -490,12 +490,22 @@ def test_what_to_do_gets_private_notes_first(ai):
     assert ai.asked[1]["messages"][-1] == asked[0]
 
 
-def test_notes_that_go_round_in_circles_are_cut_off(ai):
+def test_notes_that_go_round_in_circles_are_written_without_thinking(ai):
     ai.replies[:] = [[{"message": {"thinking": "x" * (NOTES_MOST + 1)}},
-                      {"message": {"content": "too late"}, "done": True}], says("Walk.")]
+                      {"message": {"content": "too late"}, "done": True}], says("So: walk"), says("Walk.")]
     parts = list(ai.answer([{"role": "user", "content": "The gym is near. Should I walk or drive?"}], online=True))
     assert "".join(p.get("text", "") for p in parts) == "Walk."
-    assert "Your own notes" not in ai.asked[1]["messages"][0]["content"]
+    assert [a["think"] for a in ai.asked] == [True, False, False]
+    rules = ai.asked[2]["messages"][0]["content"]
+    assert "So: walk" in rules and "too late" not in rules
+
+
+def test_only_a_way_to_go_gets_the_form_with_choices(ai):
+    for question, choices in (("Should I walk to the shop?", True), ("Can I leave my phone at home?", False)):
+        ai.asked.clear()
+        ai.replies[:] = [says("notes"), says("x")]
+        list(ai.answer([{"role": "user", "content": question}], online=True))
+        assert ("Each choice:" in ai.asked[0]["messages"][-1]["content"]) is choices
 
 
 def test_a_riddle_is_thought_through_and_a_plain_question_is_not(ai):
