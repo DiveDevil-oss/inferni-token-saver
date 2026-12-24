@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -40,10 +41,22 @@ def _norm(p: str | Path) -> str:
 
 def _git(root: Path, *args: str) -> str | None:
     try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=5)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _git_facts(root: Path) -> dict | None:
+    """Branch, uncommitted files and last commit, or None when git gives no answer."""
+    status = _git(root, "status", "--porcelain")
+    if status is None:
+        return None
+    last = _git(root, "log", "-1", "--date=format-local:%Y-%m-%d %H:%M", "--format=%cd%x09%s (%cs)") or ""
+    when, _, commit = last.partition("\t")
+    return {"branch": _git(root, "rev-parse", "--abbrev-ref", "HEAD") or "?",
+            "uncommitted": len(status.splitlines()), "last_commit": commit, "committed": when}
 
 
 def _description(root: Path) -> str:
@@ -142,9 +155,7 @@ class Registry:
             if newest:
                 e["last_change"] = datetime.fromtimestamp(newest).strftime("%Y-%m-%d %H:%M")
             if (p / ".git").exists():
-                e["git"] = {"branch": _git(p, "rev-parse", "--abbrev-ref", "HEAD") or "?",
-                            "uncommitted": len((_git(p, "status", "--porcelain") or "").splitlines()),
-                            "last_commit": _git(p, "log", "-1", "--format=%s (%cs)") or ""}
+                e["git"] = _git_facts(p) or e.get("git") or {"branch": "?", "uncommitted": 0, "last_commit": ""}
             else:
                 e.pop("git", None)
         for gone in set(projects) - names:
@@ -153,6 +164,23 @@ class Registry:
             projects[name].pop("missing", None)
         self._save(data)
         return data
+
+    def refresh_git(self) -> None:
+        """Bring the git facts of every project up to date. No folder scan, so it is quick enough for each read."""
+        repos = [p for p in self.project_dirs() if (p / ".git").exists()]
+        if not repos:
+            return
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            found = {p.name: g for p, g in zip(repos, pool.map(_git_facts, repos), strict=True) if g}
+        data = self._load()  # after git has answered, so an edit recorded meanwhile is kept
+        changed = False
+        for name, g in found.items():
+            e = data["projects"].setdefault(name, {"status": "active", "note": "", "next": ""})
+            if e.get("git") != g:
+                e["git"], changed = g, True
+                e["last_change"] = max(e.get("last_change", ""), g["committed"])
+        if changed:
+            self._save(data)
 
     def update(self, name: str, status: str | None = None, note: str | None = None,
                next_steps: str | None = None) -> dict:
@@ -195,7 +223,7 @@ class Registry:
         data = data or self._load()
         out = ["# Projects", "",
                f"_Project memory, kept by Inferni Token Saver. Updated {data.get('updated', _now())}. "
-               "Facts refresh automatically after edits; status/notes/next are set with `update_project`._", ""]
+               "Git facts refresh at each read; status/notes/next are set with `update_project`._", ""]
         if data.get("rules"):
             out += ["## Rules", *[f"- {r}" for r in data["rules"]], ""]
         for name, e in sorted(data["projects"].items(), key=lambda kv: kv[0].lower()):
@@ -224,6 +252,8 @@ class Registry:
     def read(self, refresh: bool = False) -> str:
         if refresh or not self.state_path.is_file():
             self.scan()
+        else:
+            self.refresh_git()
         return self.doc_path.read_text(encoding="utf-8") if self.doc_path.is_file() else self.render()
 
 

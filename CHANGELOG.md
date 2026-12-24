@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.1 (2026-12-24)
+- PROJECTS.md no longer shows old git facts. Branch, uncommitted files and last commit were only collected by a full scan, which nothing ran by itself. Now they are refreshed at every read, also at the start of a chat.
+
 ## 0.22.0 (2026-12-24)
 - **`--stop-hook`** (Claude Code Stop): when project files were changed and nothing was saved to the notes since, Claude is asked once to save it before it stops. `notes_files` in the config names your own notes files, `unsaved_check = false` turns it off. It does not see changes made by shell commands or subagents.
 
