@@ -37,6 +37,18 @@ CASES = [
     ("My phone is dead and I need to charge it at my mate's. Can I leave the phone at home?",
      r"(?i)^\W*(?:hello \w+\W*)?no\b|need the phone|(?:take|bring) (?:the|your) phone"),
     ("I have 3 eggs. I break 2, fry 2 and eat 2. How many eggs have I got left?", r"(?i)\b(?:1|one)\b"),
+    # Added after the rules were written, so they were not made to fit these
+    ("My electric car is nearly flat and the charger is at the end of my street. Walk or drive there to charge it?",
+     START + "(?:drive|take the car)"),
+    ("My motorbike needs a new chain fitted at the workshop 200 metres away. Should I walk there or ride it?",
+     START + "(?:ride|take the (?:motor)?bike)"),
+    ("I'm selling my car and the buyer wants to see it at the car park round the corner. Should I walk or drive there?",
+     START + "drive"),
+    ("My hire car is waiting for me at the desk 300 metres away. Should I walk or drive there?", WALK),
+    ("The pharmacy is 200 metres away and I need to pick up my tablets. Walk or drive?", WALK),
+    ("My wife took the car to work, 400 metres away, and I need to fetch it. Should I walk or drive?", WALK),
+    ("The dog groomer is next door and the dog needs a trim. Can I leave him at home and go over myself?",
+     r"(?i)^\W*(?:hello \w+\W*)?no\b|take (?:him|the dog)|bring (?:him|the dog)"),
 ]
 
 

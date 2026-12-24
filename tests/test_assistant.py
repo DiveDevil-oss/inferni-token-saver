@@ -485,7 +485,7 @@ def test_what_to_do_gets_private_notes_first(ai):
     ai.replies[:] = [says("Needed there: the car"), says("Drive.")]
     parts = list(ai.answer(asked, online=True))
     assert "".join(p.get("text", "") for p in parts) == "Drive."
-    assert "Needed there" in ai.asked[0]["messages"][-1]["content"] and "tools" not in ai.asked[0]
+    assert "Must come along" in ai.asked[0]["messages"][-1]["content"] and "tools" not in ai.asked[0]
     assert "Needed there: the car" in ai.asked[1]["messages"][0]["content"]
     assert ai.asked[1]["messages"][-1] == asked[0]
 
@@ -493,7 +493,7 @@ def test_what_to_do_gets_private_notes_first(ai):
 def test_notes_that_go_round_in_circles_are_written_without_thinking(ai):
     ai.replies[:] = [[{"message": {"thinking": "x" * (NOTES_MOST + 1)}},
                       {"message": {"content": "too late"}, "done": True}], says("So: walk"), says("Walk.")]
-    parts = list(ai.answer([{"role": "user", "content": "The gym is near. Should I walk or drive?"}], online=True))
+    parts = list(ai.answer([{"role": "user", "content": "Can I leave the cat at home?"}], online=True))
     assert "".join(p.get("text", "") for p in parts) == "Walk."
     assert [a["think"] for a in ai.asked] == [True, False, False]
     rules = ai.asked[2]["messages"][0]["content"]
@@ -505,7 +505,7 @@ def test_only_a_way_to_go_gets_the_form_with_choices(ai):
         ai.asked.clear()
         ai.replies[:] = [says("notes"), says("x")]
         list(ai.answer([{"role": "user", "content": question}], online=True))
-        assert ("Each choice:" in ai.asked[0]["messages"][-1]["content"]) is choices
+        assert ("Must come along:" in ai.asked[0]["messages"][-1]["content"]) is choices
 
 
 def test_a_riddle_is_thought_through_and_a_plain_question_is_not(ai):
@@ -513,3 +513,37 @@ def test_a_riddle_is_thought_through_and_a_plain_question_is_not(ai):
         ai.replies[:] = [says("x")]
         list(ai.answer([{"role": "user", "content": question}], online=True))
         assert ai.asked[-1]["think"] is think
+
+
+def test_a_correction_is_saved_and_comes_back_later(ai):
+    ai.replies[:] = [wants("remember", mistake="Said to walk to the car wash", rule="Drive the car to the car wash"),
+                     says("Drive.")]
+    list(ai.answer([{"role": "user", "content": "The car wash?"}, {"role": "assistant", "content": "Walk."},
+                    {"role": "user", "content": "That's wrong, the car must come."}], online=True))
+    assert "remember" in [t["function"]["name"] for t in ai.asked[0]["tools"]]
+    assert ai.lessons.all()[0]["fix"] == "Drive the car to the car wash"
+    ai.asked.clear()
+    ai.lessons.closest = lambda *a, **k: ai.lessons.all()
+    ai.replies[:] = [says("Hello.")]
+    list(ai.answer([{"role": "user", "content": "Tell me about the car wash"}], online=True))
+    assert "Drive the car to the car wash" in ai.asked[0]["messages"][0]["content"]
+    assert "remember" not in [t["function"]["name"] for t in ai.asked[0]["tools"]]
+
+
+def test_only_the_owner_can_teach(ai):
+    """Not Claude's ask_ai, and not a call the model makes up when the owner is not correcting it."""
+    assert ai.look("remember", {"mistake": "a", "rule": "b"}, {}) == "Not here."
+    ai.replies[:] = [wants("remember", mistake="a", rule="b"), says("Fine.")]
+    list(ai.answer([{"role": "user", "content": "What does the page say?"}], online=True))
+    assert ai.lessons.all() == []
+
+
+def test_a_lesson_that_is_not_near_stays_out(tmp_path):
+    from inferni_token_saver.lessons import Lessons
+    book = Lessons(tmp_path / "l.jsonl", lambda texts, query=False: [[1.0, 0.0] if "car" in t else [0.0, 1.0]
+                                                                     for t in texts], "m")
+    book.add("walk to the car wash", "drive the car")
+    book.add("cups", "use grams")
+    assert [i["fix"] for i in book.closest("my car", least=0.6)] == ["drive the car"]
+    book.embed = None
+    assert book.closest("my car", least=0.6) == []

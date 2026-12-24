@@ -84,7 +84,8 @@ class Lessons:
                 i["vector"], i["embed_model"] = v, self.embed_model
             self._save(items)
 
-    def closest(self, task: str, project: str = "", limit: int = 6) -> list[dict]:
+    def closest(self, task: str, project: str = "", limit: int = 6, least: float = 0.0) -> list[dict]:
+        """least: how near by meaning a lesson must be; lessons that can't be compared by meaning are then left out."""
         items = self.all()
         if not items:
             return []
@@ -100,6 +101,10 @@ class Lessons:
         for i in items:
             if qvec is not None and i.get("vector"):
                 s = _cosine(qvec, i["vector"])
+                if s < least:
+                    continue
+            elif least:
+                continue
             else:
                 lw = _words(f"{i['mistake']} {i['fix']}")
                 s = len(words & lw) / (len(lw) or 1) ** 0.5
