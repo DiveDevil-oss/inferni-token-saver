@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.23.0 (2026-12-24)
+- New setting `ai_map`: a short text file of your own about your devices and services. Inferni AI's chat always has it in front of it. Before, a question with a word like "working" got the live list first and was answered from that alone, so one computer with two names counted as two.
+
 ## 0.22.1 (2026-12-24)
 - PROJECTS.md no longer shows old git facts. Branch, uncommitted files and last commit were only collected by a full scan, which nothing ran by itself. Now they are refreshed at every read, also at the start of a chat.
 

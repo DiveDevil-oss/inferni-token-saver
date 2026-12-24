@@ -31,7 +31,7 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
          "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks",
          "unsaved_check", "notes_files",
-         "fast_model", "embed_model", "ai_page", "owner_name", "web_search", "status_url", "picture_games",
+         "fast_model", "embed_model", "ai_page", "owner_name", "web_search", "status_url", "picture_games", "ai_map",
          "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
          "cache_days", "vision_model", "code_model", "clean_web", "render_js", "scan_max_pages",
          "doc_guard", "describe_screenshots", "screenshot_seconds", "manuals",
@@ -104,6 +104,8 @@ class Config:
     owner_name: str = ""
     web_search: str = ""
     status_url: str = ""
+    # A short text file of your own about your devices and services: the chat always has it in front of it.
+    ai_map: Path | None = None
     picture_games: str = ""
     ai_page: str = ""       # address of the owner's Inferni AI page, named when Claude's usage runs out
     smart_squash: bool = True
@@ -194,6 +196,10 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
                                                                 for n in data["notes_files"]):
             raise ConfigError('notes_files must be a list of files, like notes_files = ["C:/Users/me/map.md"]')
         cfg.notes_files = [_path(n, base) for n in data["notes_files"]]
+    if "ai_map" in data:
+        if not isinstance(data["ai_map"], str):
+            raise ConfigError('ai_map must be a file, like ai_map = "C:/Users/me/map.md"')
+        cfg.ai_map = _path(data["ai_map"], base) if data["ai_map"].strip() else None
     for key in ("fast_model", "embed_model", "vision_model", "code_model", "ai_page", "owner_name", "web_search",
                 "status_url", "picture_games"):
         if key in data:

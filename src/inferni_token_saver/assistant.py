@@ -119,6 +119,15 @@ STATUS_RULES = """
 - For what is running, stopped, online or offline right now, use live_status, again for each \
 question. Notes and handoffs are not live. Never name anything as up or down that live_status did not show."""
 
+MAP_CHARS = 12_000         # most of the owner's map that goes along with every question
+MAP_RULES = """
+
+The owner's map of the devices, services and projects follows. Use it for what something is, where it runs and what \
+needs what, before a live list: a live list only says what is up right now. One thing can have several names: never \
+count it twice. When asked what stops without a computer: everything the map puts on it or sends through it stops, \
+the rest goes on.
+"""
+
 PICTURE_RULES = """
 - For a picture: say what you see. Name a game, place, product or person as a fact only when a name or logo in the \
 picture, or something found nowhere else, proves it. Otherwise say "I'm not sure, my best guess is ..." with the \
@@ -243,7 +252,16 @@ class Assistant:
     @property
     def most_chars(self) -> int:
         """How much chat fits beside the look-ups and the answer."""
-        return max(12_000, (self.cfg.context_tokens - RESERVED_TOKENS) * 3)
+        return max(12_000, (self.cfg.context_tokens - RESERVED_TOKENS) * 3 - len(self.map()))
+
+    def map(self) -> str:
+        """The owner's own map (ai_map), read again each time so a change counts at once; "" without one."""
+        if not self.cfg.ai_map:
+            return ""
+        try:
+            return private(self.cfg.ai_map.read_text(encoding="utf-8", errors="replace"))[:MAP_CHARS]
+        except OSError:
+            return ""
 
     # ---------------------------------------------------------------- looking things up
     def sources(self) -> list[Source]:
@@ -569,6 +587,8 @@ class Assistant:
             pages = set().union(*(addresses(m["content"]) for m in messages if m["role"] == "user"))
             rules += SANE_RULES + SENSE_RULES + CODE_RULES
             rules += (WEB_RULES if web else "") + (STATUS_RULES if status else "")
+            if own_map := self.map():
+                rules += MAP_RULES + own_map + "\n"
             if any(m.get("images") for m in messages):
                 rules += PICTURE_RULES
                 if self.cfg.picture_games:

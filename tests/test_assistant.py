@@ -495,3 +495,15 @@ def test_a_riddle_is_thought_through_and_a_plain_question_is_not(ai):
         ai.replies[:] = [says("x")]
         list(ai.answer([{"role": "user", "content": question}], online=True))
         assert ai.asked[-1]["think"] is think
+
+
+def test_the_owners_map_goes_along_with_every_chat_question(ai, cfg, tmp_path):
+    cfg.ai_map = tmp_path / "map.md"
+    ask(ai, says("x"), online=True)
+    assert "map of the devices" not in ai.asked[0]["messages"][0]["content"], "no file, no map"
+    room = ai.most_chars
+    cfg.ai_map.write_text("BOX = the-server\n", encoding="utf-8")
+    ask(ai, says("x"), online=True)
+    assert "BOX = the-server" in ai.asked[1]["messages"][0]["content"] and ai.most_chars <= room
+    ask(ai, says("x"))
+    assert "BOX" not in ai.asked[2]["messages"][0]["content"], "only the chat gets it"
