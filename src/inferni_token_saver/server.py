@@ -451,7 +451,8 @@ def build_server(cfg: Config, model: LocalModel | None = None, seer: LocalModel 
             try:
                 answer, _ = model.chat(
                     SYSTEM, f"Below are the errors pulled out of a log file, with their line numbers (cite them as "
-                    f"[L386]). {ask} Answer in at most 150 words: what happened, then the likely cause, then the "
+                    f"[L386]). {ask} Answer in at most 150 words: what happened (most frequent errors first, each "
+                    f"with what its own code line says failed), then the likely cause, then the "
                     f"fix.\n\n<log_errors>\n{digest[:budget_chars()]}\n</log_errors>", max_tokens=600)
                 checked = finish(answer, Source(log_lines), model, source_tokens=source,
                                  budget=limits.budget(source, careful=True), question=question,

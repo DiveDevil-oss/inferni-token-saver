@@ -71,7 +71,8 @@ Measured on 20 questions with known answers about real code, logs and libraries 
 | 0.23.0 (re-run, 24 December 2026) | 19 / 20 | 9,658 tokens | 97% | 328 s |
 
 The files would have cost about 320,000 tokens to read in full; they have grown since, to about 381,000 in the
-0.23.0 run. Its one miss: the summary of a log with 167 errors left out a VNC problem. The 0.7.0 run took longer, mostly from one
+0.23.0 run. Its one miss: the summary of a long log left out a VNC problem.
+0.23.1 fixes that: the two log questions were asked again three times each, all correct. The 0.7.0 run took longer, mostly from one
 overview question that took almost three minutes. In the 0.3.0 run, of 116 points the model made, 8 were set
 apart as unverified, including a wrong "firewall" guess that 0.2.0 passed straight to Claude.
 
@@ -108,7 +109,7 @@ wouldn't be cheaper.
 | `summarize_file` | Local model reads a file and answers a question or summarises it | Yes |
 | `summarize_url` | Local model reads a web page and answers a question or summarises it | Yes |
 | `save_handoff` / `list_handoffs` / `load_handoff` | Carry a long chat's progress into a fresh chat | No |
-| `check_log` | Errors in a log grouped by type, the latest traceback, and the likely cause and fix | Optional (for the explanation) |
+| `check_log` | Errors in a log grouped by type, where in your code they happened, the latest traceback, and the likely cause and fix | Optional (for the explanation) |
 | `summarize_project` | Overview of a project folder from its README, config and entry points | Yes |
 | `ask_ai` | Answers a question about your projects: the local model does the searching and reading itself | Yes |
 | `summarize_changes` | What changed recently in a git project, including uncommitted work | Yes |

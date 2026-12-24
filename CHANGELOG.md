@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.1 (2026-12-24)
+
+- `check_log` says where in your own code an error happened and which error started it (`own_code`, `started_with`).
+  Before, an error during another error lost both, so "VNC server not reachable" never showed.
+- Such an error now counts once instead of twice, header lines above a traceback are not errors of their own, and
+  error names that don't end in Error (`ConnectTimeout`) are recognised.
+- The explanation starts with the errors that happened most often.
+
 ## 0.23.0 (2026-12-24)
 - New setting `ai_map`: a short text file of your own about your devices and services. Inferni AI's chat always has it in front of it. Before, a question with a word like "working" got the live list first and was answered from that alone, so one computer with two names counted as two.
 

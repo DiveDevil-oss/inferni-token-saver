@@ -14,6 +14,11 @@ _ERROR = re.compile(r"\b(error|exception|traceback|critical|fatal|failed|failure
                     re.IGNORECASE)
 _WARN = re.compile(r"\bwarn(ing)?\b", re.IGNORECASE)
 _EXC_LINE = re.compile(r"^[\w.]+(Error|Exception|Exit|Interrupt|Failure)\b")
+_FRAME = re.compile(r'^\s+File "(.+?)", line \d+, in (.+)$')
+_LIBRARY = re.compile(r"[\\/](lib|lib64|site-packages|dist-packages)[\\/]|^<", re.IGNORECASE)
+_ANY_EXC = re.compile(r"^[A-Za-z_][\w.]*(: |$)")      # any name, right after a traceback's indented lines
+_HEADER = ("Exception occurred during processing of request", "Exception in thread ", "Exception ignored in")
+_CHAIN = ("During handling of the above", "The above exception was")
 _NOISE = re.compile(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d([.,]\d+)?|\b0x[0-9a-f]+\b|\b\d+\b", re.IGNORECASE)
 
 README_NAMES = ("readme.md", "readme.rst", "readme.txt", "readme")
@@ -37,6 +42,30 @@ def _tail(path: Path) -> tuple[list[str], bool]:
     return lines, size > LOG_TAIL_BYTES
 
 
+def _ends_traceback(line: str, before: str) -> bool:
+    """True for the line that names the error, also when its name doesn't end in Error (ConnectTimeout)."""
+    return bool(_EXC_LINE.match(line) or (before[:1] in (" ", "\t") and _ANY_EXC.match(line)))
+
+
+def _traceback_facts(block: list[str], first: int) -> dict[str, str]:
+    """What a traceback's last line leaves out: the error that started it, and the last line of the program's own
+    code. `first` is the line number of the block's first line."""
+    facts: dict[str, str] = {}
+    errors = [(first + k, b.strip()) for k, b in enumerate(block)
+              if k and _ends_traceback(b, block[k - 1])]
+    if len(errors) > 1:
+        facts["started_with"] = f"{errors[0][0]}: {redact(errors[0][1][:MAX_LINE_CHARS])}"
+    for k in range(len(block) - 1, -1, -1):
+        m = _FRAME.match(block[k])
+        if m and not _LIBRARY.search(m[1]):
+            code = block[k + 1].strip() if k + 1 < len(block) and not _FRAME.match(block[k + 1]) else ""
+            name = re.split(r"[\\/]", m[1])[-1]
+            facts["own_code"] = (f"{first + k + bool(code)}: {name}, in {m[2]}"
+                                 + (f": {redact(code[:MAX_LINE_CHARS])}" if code else ""))
+            break
+    return facts
+
+
 def scan_log(files: Files, raw_path: str) -> dict[str, object]:
     """Errors and warnings in a log, grouped so repeats count once, with the latest error in full."""
     path = files.resolve(raw_path, "file")
@@ -49,28 +78,37 @@ def scan_log(files: Files, raw_path: str) -> dict[str, object]:
     i = 0
     while i < len(lines):
         line = lines[i]
+        if line.startswith(_HEADER) and i + 1 < len(lines) and lines[i + 1].startswith("Traceback "):
+            i += 1               # only announces the traceback under it
+            continue
         if _ERROR.search(line):
             block = [line]
             is_tb = line.lstrip().startswith("Traceback")
             j = i + 1
-            while j < len(lines) and len(block) < 40:
+            while j < len(lines) and len(block) < (200 if is_tb else 40):
                 nxt = lines[j]
-                chained = nxt.startswith(("During handling", "The above exception", "Traceback "))
+                chained = nxt.startswith(_CHAIN) or (nxt.startswith("Traceback ") and not block[-1].strip())
+                # a blank line stands before and after "During handling of the above exception, ..."
                 gap = (is_tb and not nxt.strip() and j + 1 < len(lines)
-                       and lines[j + 1].startswith(("During handling", "The above exception")))
-                if nxt[:1] in (" ", "\t") or gap or (is_tb and (chained or _EXC_LINE.match(nxt))):
+                       and (lines[j + 1].startswith(_CHAIN)
+                            or (block[-1].startswith(_CHAIN) and lines[j + 1].startswith("Traceback "))))
+                if nxt[:1] in (" ", "\t") or gap or (is_tb and (chained or _ends_traceback(nxt, block[-1]))):
                     block.append(nxt)
                     j += 1
                     continue
                 break
             # the real message of a traceback is its last line
             message = block[-1] if len(block) > 1 and line.lstrip().startswith("Traceback") else line
-            key = _NOISE.sub("#", message.strip())[:200]
+            facts = _traceback_facts(block, i + 1) if is_tb else {}
+            # the same message from another place in the program is another error
+            place = facts.get("own_code", "").partition(": ")[2]
+            key = _NOISE.sub("#", message.strip())[:200] + "|" + _NOISE.sub("#", place)[:200]
             g = groups.setdefault(key, {"message": redact(message.strip()[:MAX_LINE_CHARS]), "count": 0,
                                         "first_line": i + 1})
             g["count"] += 1
             g["last_line"] = i + 1
-            last_block = [f"{i + 1 + k}: {redact(b[:MAX_LINE_CHARS])}" for k, b in enumerate(block)]
+            g.update(facts)      # of the newest one
+            last_block = [f"{i + 1 + k}: {redact(b[:MAX_LINE_CHARS])}" for k, b in enumerate(block)][-40:]
             i = j
             continue
         if _WARN.search(line):
@@ -97,9 +135,17 @@ def scan_log(files: Files, raw_path: str) -> dict[str, object]:
 
 def log_digest(scan: dict) -> str:
     """The parts of a log scan worth giving the local model."""
-    parts = ["Error types (newest first, with how often each happened):"]
-    parts += [f"- x{g['count']} (lines {g['first_line']}-{g['last_line']}): {g['message']}"
-              for g in scan["error_groups"]]
+    parts = ["Error types (most frequent first, with how often each happened):"]
+    for g in sorted(scan["error_groups"], key=lambda g: -g["count"]):
+        text = f"- {g['count']} time{'s' * (g['count'] > 1)} (lines {g['first_line']}-{g['last_line']}): "
+        if g.get("own_code"):        # citations as [L12]: a bare line number would be checked as a fact of the log
+            line, _, place = g["own_code"].partition(": ")
+            text += f"{place} [L{line}] failed with "
+        text += g["message"]
+        if g.get("started_with"):
+            line, _, first = g["started_with"].partition(": ")
+            text += f" (it started with {first} [L{line}])"
+        parts.append(text)
     parts += ["", "Latest error in full:", *scan["latest_error"], "", "Last lines of the log:", *scan["last_lines"]]
     return "\n".join(parts)
 

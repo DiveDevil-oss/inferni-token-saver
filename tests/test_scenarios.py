@@ -26,7 +26,7 @@ def test_log_errors_are_grouped_with_the_latest_traceback_in_full(root):
     assert newest["message"].startswith("ConnectionError") and "abcdefghijklmnop" not in newest["message"]
     assert older["count"] == 2 and (older["first_line"], older["last_line"]) == (3, 4)
     assert scan["latest_error"][0].startswith("5: Traceback") and scan["latest_error"][-1].startswith("8: ")
-    assert "x2 (lines 3-4)" in log_digest(scan)
+    assert "2 times (lines 3-4)" in log_digest(scan)
 
 
 def test_a_clean_log_says_so(root):
@@ -80,3 +80,54 @@ def test_git_material_has_commits_and_uncommitted_changes(root):
 def test_git_material_needs_a_git_project(root):
     with pytest.raises(FileError, match="isn't a git project|git isn't installed"):
         git_material(Files([root]), str(root), 5, 50_000)
+
+
+def test_an_error_during_another_error_is_one_error_with_its_start_and_place(root):
+    one = """Traceback (most recent call last):
+  File "C:\\app\\vnc_relay.py", line 80, in relay
+    backend = socket.create_connection((host, port))
+  File "C:\\Python311\\Lib\\socket.py", line 836, in create_connection
+    sock.connect(sa)
+TimeoutError: timed out
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\\app\\vnc_relay.py", line 84, in relay
+    handler.send_error(502, "VNC server not reachable")
+  File "C:\\Python311\\Lib\\socketserver.py", line 834, in write
+    self._sock.sendall(b)
+ConnectionAbortedError: [WinError 10053] aborted
+----------------------------------------
+"""
+    other = """Traceback (most recent call last):
+  File "C:\\app\\upload.py", line 9, in send
+    push(data)
+ConnectionAbortedError: [WinError 10053] aborted
+"""
+    (root / "chain.log").write_text(one + one + other, encoding="utf-8")
+    scan = scan_log(Files([root]), str(root / "chain.log"))
+    assert scan["errors"] == 3 and scan["different_errors"] == 2
+    upload, vnc = scan["error_groups"]
+    assert upload["own_code"].endswith("upload.py, in send: push(data)") and "started_with" not in upload
+    assert vnc["count"] == 2 and vnc["message"].startswith("ConnectionAbortedError")
+    assert vnc["started_with"] == "22: TimeoutError: timed out"
+    assert vnc["own_code"] == '28: vnc_relay.py, in relay: handler.send_error(502, "VNC server not reachable")'
+    assert "VNC server not reachable" in log_digest(scan)
+
+
+def test_headers_are_not_errors_and_any_error_name_counts(root):
+    one = """Exception in thread guard-off:
+Traceback (most recent call last):
+  File "/app/engine.py", line 3, in run
+    raise ConnectTimeout(e)
+requests.exceptions.ConnectTimeout: no answer
+server: started again
+"""
+    (root / "names.log").write_text("ERROR disk full\n" + one + one, encoding="utf-8")
+    scan = scan_log(Files([root]), str(root / "names.log"))
+    assert scan["errors"] == 3 and scan["different_errors"] == 2
+    assert scan["error_groups"][0]["message"] == "requests.exceptions.ConnectTimeout: no answer"
+    assert "server: started" not in " ".join(scan["latest_error"])
+    digest = log_digest(scan)
+    assert digest.index("ConnectTimeout: no answer") < digest.index("disk full")     # most frequent first
