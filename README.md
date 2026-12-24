@@ -65,11 +65,13 @@ Measured on 20 questions with known answers about real code, logs and libraries 
 
 | | Correct | Claude read (all 20) | Saved | Time (all 20) |
 |---|---|---|---|---|
-| 0.2.0 (summaries unchecked) | 18 / 20 | 5,400 tokens | 99% | 258 s |
-| 0.3.0 (checked, with evidence) | **20 / 20** | 9,000 tokens | 98% | 275 s |
-| 0.7.0 (re-run, same 20 questions) | **20 / 20** | 9,265 tokens | 98% | 556 s |
+| 0.2.0 (summaries unchecked) | 18 / 20 | 5,400 tokens | 98% | 258 s |
+| 0.3.0 (checked, with evidence) | **20 / 20** | 9,000 tokens | 97% | 275 s |
+| 0.7.0 (re-run, same 20 questions) | **20 / 20** | 9,265 tokens | 97% | 556 s |
+| 0.23.0 (re-run, 24 December 2026) | 19 / 20 | 9,658 tokens | 97% | 328 s |
 
-The 20 files would have cost about 320,000 tokens to read in full. The 0.7.0 run took longer, mostly from one
+The files would have cost about 320,000 tokens to read in full; they have grown since, to about 381,000 in the
+0.23.0 run. Its one miss: the summary of a log with 167 errors left out a VNC problem. The 0.7.0 run took longer, mostly from one
 overview question that took almost three minutes. In the 0.3.0 run, of 116 points the model made, 8 were set
 apart as unverified, including a wrong "firewall" guess that 0.2.0 passed straight to Claude.
 
@@ -82,6 +84,11 @@ wouldn't be cheaper.
 ## Contents
 
 - [Tools](#tools)
+  - [Automatic handoffs](#automatic-handoffs)
+  - [Read guard](#read-guard-claude-code) and [output squasher](#output-squasher-claude-code) for Claude Code
+  - [Inferni AI: when Claude's usage has run out](#inferni-ai-when-claudes-usage-has-run-out)
+  - [How savings are counted](#how-savings-are-counted-and-what-to-expect)
+  - [Project memory](#project-memory)
 - [Install](#install)
 - [Set up a local model](#set-up-a-local-model)
 - [Add it to your AI app](#add-it-to-your-ai-app)
@@ -107,6 +114,7 @@ wouldn't be cheaper.
 | `summarize_changes` | What changed recently in a git project, including uncommitted work | Yes |
 | `token_savings` | Savings summary (today, last 7 days, all time, by tool and day) and local model status | No |
 | `find_code` | Search a project by meaning ("where is the guard re-pointed?"): files and line ranges to read | Yes (embedding model) |
+| `find_anything` | The same search over every project, handoff and memory note at once | Yes (embedding model) |
 | `ask_output` | Ask a question about a command output the squasher cut and parked | Yes |
 | `review_diff` | Local pre-check of a git diff for likely bugs, checked against the diff lines | Yes |
 | `draft` | First draft of a commit message, docstring, test stub or README text, for Claude to check | Yes |
@@ -118,6 +126,7 @@ wouldn't be cheaper.
 | `delegate` | Local model does a mechanical job on files or a page: extract, list, classify, convert, translate | Yes |
 | `write_code` | Local coding model writes a function, test or boilerplate for Claude to review | Yes (`code_model`) |
 | `record_lesson` | Saves a correction to the coding model's work; lessons are fed into later `write_code` jobs | No |
+| `project_memory` / `update_project` | Status, current state and next steps of all your projects (needs `workspace`, see [Project memory](#project-memory)) | No |
 
 Answers from the local model are cached by the exact text and question (`cache_days`, default 7): asking the same
 thing about an unchanged file, page or diff again costs nothing and takes no time. `find_anything` asks the
@@ -337,14 +346,6 @@ longer than `screenshot_seconds` (default 30), next to the one above:
   `notes_files` so they count as saved too. Turn it off with `unsaved_check = false`.
 - **Usage ran out** (`--limit-hook`, StopFailure with matcher `rate_limit`): the handoff is saved and a Windows
   notification says that Inferni AI can help meanwhile. Set `ai_page` to name your own page in it.
-- The chat (never `ask_ai`) can also look outside your projects. All off until you set them: `web_search = "uk-en"` (a
-  search region; needs the `search` extra, and your searches go to public search engines), `status_url` (a page of yours
-  that gives the live state of apps and computers as JSON), `owner_name` (what it calls you),
-  `ai_map` (a short text file of yours about your devices and services, always in front of it; up to 12,000 characters) and
-  `picture_games` (the games your pictures are mostly from, to help it name the right one). It opens only pages
-  that its own search gave or that you typed, and never addresses on your own network. Messages may carry `images`.
-- The chat works out sums, dates and counts with exact tools, never in its head, and checks again when you say it is
-  wrong. `evals/sane.py` tests this on your own model.
 
 ```json
 {
@@ -370,6 +371,15 @@ use tools, such as `gemma4:12b`. It reads only what the search database covers a
 
 `ask_ai` reads the start of every README for a question about several projects, and follows a named function to the
 functions it calls before it says "no". It can still miss a call when the question and the answer name no function.
+
+- The chat (never `ask_ai`) can also look outside your projects. All off until you set them: `web_search = "uk-en"` (a
+  search region; needs the `search` extra, and your searches go to public search engines), `status_url` (a page of yours
+  that gives the live state of apps and computers as JSON), `owner_name` (what it calls you),
+  `ai_map` (a short text file of yours about your devices and services, always in front of it; up to 12,000 characters) and
+  `picture_games` (the games your pictures are mostly from, to help it name the right one). It opens only pages
+  that its own search gave or that you typed, and never addresses on your own network. Messages may carry `images`.
+- The chat works out sums, dates and counts with exact tools, never in its head, and checks again when you say it is
+  wrong. `evals/sane.py` tests this on your own model.
 
 ### Where a whole chat's tokens went
 
@@ -423,6 +433,18 @@ deliberately conservative:
 - **`read_lines` claims nothing**, because Claude's own ranged `Read` costs the same; it only counts as a use.
 - **Small texts come back whole** (under 1,500 tokens) and save nothing.
 
+**The author's own tally**, 5 to 24 December 2026, 2,909 uses:
+
+| | Without | With | Kept out of the chat |
+|---|---|---|---|
+| Measured: command output and screenshots, before and after trimming | 1,319,216 | 719,225 | 599,991 (45%) |
+| Estimated: searches, summaries and questions to the local model | 7,561,669 | 1,589,539 | 5,972,130 (79%) |
+| Estimated, least certain: `repo_map`, compared with reading every mapped file | 2,528,809 | 84,932 | 2,443,877 (97%) |
+| **Total** | **11,409,694** | **2,393,696** | **9,015,998 (79%)** |
+
+"Measured" means both sizes are known, because the full output existed. "Estimated" means nobody can know what Claude
+would have read instead. Text is counted as 4 characters per token.
+
 It is not a measure of your plan usage. Every reply re-reads the whole chat, and most of that is fixed context
 that no tool can shrink. In a measured test chat (81 replies, average context 133,000 tokens, 10.8 million tokens
 processed) tool results were only 38,000 tokens. Token Saver kept about 9,000 of them out of the chat, which
@@ -430,6 +452,24 @@ worked out at roughly **4% fewer tokens processed** after subtracting its own to
 tokens loaded on every reply, down from about 2,600 before 0.8.0). That was a test-heavy chat full of small files, the worst case. The saving is
 large when something big would otherwise be read whole: one 3,800-line `package-lock.json` is about 35,000 tokens,
 and a search or summary of it costs a few hundred. Use `inferni-token-saver --usage` to see your own chats.
+
+### Project memory
+
+Set `workspace = "C:/path/to/projects"` in the config. The token saver then keeps a `PROJECTS.md` there: every
+project folder with its description, git state, last change, recently edited files, and the status, current state
+and next steps Claude records with `update_project`. `project_memory` reads it; `--scan-projects` rebuilds it.
+Claude Code hooks keep it fresh: `--project-hook` (PostToolUse on `Edit|Write|NotebookEdit`) records each edit,
+and `--session-hook` (SessionStart) hands the file to Claude when a chat begins.
+
+#### Checking your repos
+
+Both only look: they never fetch, clone, delete, commit or push.
+
+- `inferni-token-saver --repo-check` lists per project: uncommitted files, unpushed commits, branches already merged
+  into the main branch, and files, ports and settings that `README.md` or `CLAUDE.md` still names although the project
+  no longer has them. "Unpushed" and "merged" go by the last `git fetch`. Squash-merged branches are not recognised.
+- `inferni-token-saver --missing-repos` lists your GitHub repos that no folder in the workspace has as a remote. It
+  needs GitHub's `gh`, signed in.
 
 ## Install
 
@@ -603,12 +643,14 @@ allow_private_urls = false
 - **Secret files are refused.** `.env`, private keys, `credentials*`, password databases and similar can't be
   read at all, and anything that looks like a token, password, API key or webhook is replaced with
   `[redacted]` before Claude or the local model sees it.
-- **Read-only.** The tools never change your files. The only things written are handoff notes (`save_handoff`)
-  and the savings tally, both in the data folder (`INFERNI_TS_DATA_DIR`).
+- **Your files are never changed.** The token saver only writes files of its own. In its data folder
+  (`INFERNI_TS_DATA_DIR`): handoff notes, the savings tally and usage log, cached answers, cut command outputs,
+  lessons, the search database and library manuals. If you set `workspace`: `PROJECTS.md` there.
 - **Your own network stays private.** `summarize_url` won't fetch addresses on your own network (routers,
   local servers) unless you set `allow_private_urls = true`.
-- **Local.** Summaries are made on your PC. Nothing is sent anywhere except the page you ask
-  `summarize_url` to fetch.
+- **Local.** Summaries are made on your PC. It goes online only for pages you ask for (`summarize_url`, or a `url`
+  given to `delegate`), for `--manuals` and `--missing-repos`, and for the chat's `web_search` and `status_url`,
+  which are off until you set them.
 - **Summaries are checked, but can still miss things.** Answers are checked against the text (see above), but
   a summary can leave out something that mattered. For anything important, have Claude read the cited lines
   with `read_lines`.
@@ -645,21 +687,3 @@ manage the apps and bots on your PC.
 ---
 
 Made by [Inferni](https://infernicantavit.com) · [Discord](https://discord.gg/WW8snzSW68)
-
-## Project memory
-
-Set `workspace = "C:/path/to/projects"` in the config. The token saver then keeps a `PROJECTS.md` there: every
-project folder with its description, git state, last change, recently edited files, and the status, current state
-and next steps Claude records with `update_project`. `project_memory` reads it; `--scan-projects` rebuilds it.
-Claude Code hooks keep it fresh: `--project-hook` (PostToolUse on `Edit|Write|NotebookEdit`) records each edit,
-and `--session-hook` (SessionStart) hands the file to Claude when a chat begins.
-
-### Checking your repos
-
-Both only look: they never fetch, clone, delete, commit or push.
-
-- `inferni-token-saver --repo-check` lists per project: uncommitted files, unpushed commits, branches already merged
-  into the main branch, and files, ports and settings that `README.md` or `CLAUDE.md` still names although the project
-  no longer has them. "Unpushed" and "merged" go by the last `git fetch`. Squash-merged branches are not recognised.
-- `inferni-token-saver --missing-repos` lists your GitHub repos that no folder in the workspace has as a remote. It
-  needs GitHub's `gh`, signed in.
