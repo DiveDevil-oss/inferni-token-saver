@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.0 (2026-12-24)
+- **`--stop-hook`** (Claude Code Stop): when project files were changed and nothing was saved to the notes since, Claude is asked once to save it before it stops. `notes_files` in the config names your own notes files, `unsaved_check = false` turns it off. It does not see changes made by shell commands or subagents.
+
 ## 0.21.0 (2026-12-23)
 - Inferni AI's chat sees the catch in everyday questions more often. It told the owner to walk to the car wash, without the car. For "should I", "good idea?" and "walk or drive" it now first works out in private what must be there; riddles are thought through. Those answers take about 10 to 20 seconds instead of 2. New check: `evals/sense.py`.
 - New rules for code: go through every point of the request, and in games let movement and timers go by time, in pixels per second.

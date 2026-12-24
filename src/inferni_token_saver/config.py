@@ -30,6 +30,7 @@ KNOWN = {"roots", "model", "ollama_url", "lmstudio_url", "context_tokens", "allo
          "handoff_after_calls", "handoff_after_tokens", "context_window", "new_chat_at_percent",
          "read_guard", "read_guard_lines", "page_text_max_chars", "approx_context_reminder",
          "new_chat_after_tokens", "workspace", "squash", "squash_max_chars", "terse", "auto_handoff_hooks",
+         "unsaved_check", "notes_files",
          "fast_model", "embed_model", "ai_page", "owner_name", "web_search", "status_url", "picture_games",
          "smart_squash", "smart_squash_seconds", "llm_handoff", "llm_outline",
          "cache_days", "vision_model", "code_model", "clean_web", "render_js", "scan_max_pages",
@@ -84,6 +85,10 @@ class Config:
     terse: bool = True
     # PreCompact/SessionEnd hooks: save an automatic handoff from the transcript and log the chat's real usage.
     auto_handoff_hooks: bool = True
+    # Stop hook: ask Claude once to save project changes that never reached the notes. notes_files: your own notes
+    # files that count as "saved" too, next to project memory, handoffs and Claude's memory notes.
+    unsaved_check: bool = True
+    notes_files: list[Path] = field(default_factory=list)
     # Local-model helpers. fast_model: a small model for quick jobs in hooks ("" = the main model). smart_squash:
     # the squasher adds the local model's short gist (and likely cause/fix if it failed) on top of the exact
     # lines, if it answers within smart_squash_seconds. llm_handoff: automatic handoffs are written by the local
@@ -184,6 +189,11 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
         if not isinstance(data["manuals"], list) or not all(isinstance(m, str) for m in data["manuals"]):
             raise ConfigError('manuals must be a list, like manuals = ["pytest = pytest-dev/pytest main doc/en"]')
         cfg.manuals = data["manuals"]
+    if "notes_files" in data:
+        if not isinstance(data["notes_files"], list) or not all(isinstance(n, str) and n.strip()
+                                                                for n in data["notes_files"]):
+            raise ConfigError('notes_files must be a list of files, like notes_files = ["C:/Users/me/map.md"]')
+        cfg.notes_files = [_path(n, base) for n in data["notes_files"]]
     for key in ("fast_model", "embed_model", "vision_model", "code_model", "ai_page", "owner_name", "web_search",
                 "status_url", "picture_games"):
         if key in data:
@@ -223,7 +233,7 @@ def load_config(path: Path | None = None, *, roots: list[str] | None = None, mod
             setattr(cfg, key, kind(v))
     for key in ("check_answers", "auto_handoff", "read_guard", "approx_context_reminder", "squash", "terse",
                 "auto_handoff_hooks", "smart_squash", "llm_handoff", "llm_outline", "clean_web", "render_js",
-                "doc_guard", "describe_screenshots"):
+                "doc_guard", "describe_screenshots", "unsaved_check"):
         if key in data:
             if not isinstance(data[key], bool):
                 raise ConfigError(f"{key} must be true or false")

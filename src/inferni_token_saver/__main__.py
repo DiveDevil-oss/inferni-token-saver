@@ -85,6 +85,11 @@ EXAMPLE_CONFIG = """\
 
 # PreCompact and SessionEnd hooks: automatic handoff from the transcript, and the chat's real token use.
 # auto_handoff_hooks = true
+
+# Stop hook: ask Claude once to save project changes that never reached the notes. notes_files: your own notes files
+# that count as saved too.
+# unsaved_check = true
+# notes_files = ["C:/Users/me/map.md"]
 """
 
 
@@ -137,6 +142,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="Claude Code PreCompact hook: save an automatic handoff before the chat is summarized")
     ap.add_argument("--end-hook", action="store_true",
                     help="Claude Code SessionEnd hook: save an automatic handoff and log the chat's real usage")
+    ap.add_argument("--stop-hook", action="store_true",
+                    help="Claude Code Stop hook: ask Claude once to save changes that never reached the notes")
     ap.add_argument("--limit-hook", action="store_true",
                     help="Claude Code StopFailure hook (rate_limit): save a handoff and say the local AI can carry on")
     ap.add_argument("--ask", metavar="QUESTION", help="ask Inferni AI about your projects, then exit")
@@ -175,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         log(str(e))
         # Exit code 2 from a hook would block the user's message or the tool call
         hook = (args.context_hook or args.read_guard or args.project_hook or args.session_hook or args.post_tool
-                or args.compact_hook or args.end_hook or args.limit_hook)
+                or args.compact_hook or args.end_hook or args.limit_hook or args.stop_hook)
         return 0 if hook else 2
 
     if hasattr(sys.stdin, "reconfigure"):
@@ -264,6 +271,18 @@ def main(argv: list[str] | None = None) -> int:
                     log_usage(data, cfg.data_dir)
         except Exception as e:  # noqa: BLE001
             log(f"{'compact' if args.compact_hook else 'end'} hook: {e}")
+        return 0
+
+    if args.stop_hook:
+        # Never in the way: any problem lets Claude stop as usual.
+        try:
+            if cfg.unsaved_check:
+                from .unsaved import unsaved_check
+                out = unsaved_check(json.load(sys.stdin), cfg.workspace, cfg.notes_files, cfg.data_dir / "unsaved")
+                if out:
+                    print(json.dumps(out))
+        except Exception as e:  # noqa: BLE001
+            log(f"stop hook: {e}")
         return 0
 
     if args.limit_hook:

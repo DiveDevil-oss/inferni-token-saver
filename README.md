@@ -331,6 +331,10 @@ longer than `screenshot_seconds` (default 30), next to the one above:
 - **Real usage** (`--end-hook`): each chat's real token use (from Claude Code's own records) goes into
   `usage_log.jsonl`; `token_savings` and `--savings` show the last 7 days next to the estimated savings.
   Turn both off with `auto_handoff_hooks = false`.
+- **Unsaved changes** (`--stop-hook`, Stop): when Claude finishes a reply and project files were edited, but nothing
+  was saved since (`update_project`, `save_handoff`, a memory note), Claude is asked once to save it. No model is used.
+  It sees the file tools only, not changes made by shell commands or subagents. List your own notes files in
+  `notes_files` so they count as saved too. Turn it off with `unsaved_check = false`.
 - **Usage ran out** (`--limit-hook`, StopFailure with matcher `rate_limit`): the handoff is saved and a Windows
   notification says that Inferni AI can help meanwhile. Set `ai_page` to name your own page in it.
 - The chat (never `ask_ai`) can also look outside your projects. All off until you set them: `web_search = "uk-en"` (a
@@ -346,6 +350,7 @@ longer than `screenshot_seconds` (default 30), next to the one above:
   "hooks": {
     "PreCompact": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --compact-hook", "timeout": 30 } ] } ],
     "SessionEnd": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --end-hook", "timeout": 30 } ] } ],
+    "Stop": [ { "hooks": [ { "type": "command", "command": "inferni-token-saver --stop-hook", "timeout": 10 } ] } ],
     "StopFailure": [ { "matcher": "rate_limit", "hooks": [ { "type": "command", "command": "inferni-token-saver --limit-hook", "timeout": 60 } ] } ]
   }
 }
@@ -564,6 +569,8 @@ squash_max_chars = 6000     # park output still bigger than this after tidying
 # Chat start and end hooks (see "Chat start and end (Claude Code)").
 terse = true                # short-answer rules and a CLAUDE.md size warning at chat start
 auto_handoff_hooks = true   # automatic handoff before a summary and at the end; real usage log
+unsaved_check = true        # ask Claude once to save changes that never reached the notes
+notes_files = []            # your own notes files that count as saved too, e.g. ["C:/Users/me/map.md"]
 
 # summarize_url refuses addresses on your own network unless you set this.
 allow_private_urls = false
