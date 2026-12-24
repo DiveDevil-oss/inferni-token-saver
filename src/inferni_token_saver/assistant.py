@@ -16,6 +16,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -105,9 +106,11 @@ Where it is now: where each of those is.
 Each choice: for every choice in the question, what is at the place afterwards and what is left behind. Someone who \
 walks brings only what they can carry: a car or van stays where it is unless it is driven. What is \
 not here can't be used.
-So: a choice that leaves something needed behind fails, however short the way is. Name the choice that works.
+So: a choice that leaves something needed behind fails, however short the way is. Name the choice that works; \
+if more than one works, the easiest.
 
 Question: """
+NOTES_MOST = 6000   # letters of thinking, about 15 seconds: now and then it goes round in circles
 
 CODE_RULES = """
 - Before you give code, go through the request point by point and follow the code for each one, from start to \
@@ -589,11 +592,18 @@ class Assistant:
         if online and messages and _WHAT_TO_DO.search(messages[-1]["content"]):
             notes = ""
             last = {**messages[-1], "content": NOTES_FIRST + messages[-1]["content"]}
-            for part in self._round([*messages[:-1], last], True, tools=[]):   # with tools it skips the thinking
-                if part.get("waiting"):
-                    yield {"waiting": True}
-                notes += (part.get("message") or {}).get("content") or ""
-            talk[0]["content"] += f"\n\nYour own notes on the last question, not to be shown. A choice that \
+            thought = 0
+            with closing(self._round([*messages[:-1], last], True, tools=[])) as parts:   # with tools: no thinking
+                for part in parts:
+                    if part.get("waiting"):
+                        yield {"waiting": True}
+                    said = part.get("message") or {}
+                    notes += said.get("content") or ""
+                    thought += len(said.get("thinking") or "")
+                    if thought > NOTES_MOST:
+                        break
+            if notes.strip():
+                talk[0]["content"] += f"\n\nYour own notes on the last question, not to be shown. A choice that \
 fails in them is not an option, so don't offer it:\n{notes.strip()}"
         followed: set[str] = set()   # functions whose calls it has seen
         only = project

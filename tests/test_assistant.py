@@ -10,7 +10,7 @@ import pytest
 from test_server import call, data
 
 from inferni_token_saver import chatserver, config
-from inferni_token_saver.assistant import REDACTED, Assistant, private, with_places
+from inferni_token_saver.assistant import NOTES_MOST, REDACTED, Assistant, private, with_places
 from inferni_token_saver.lifecycle import limit_reached
 
 KEY = "Zx9" + "aB3dE5fG7h" * 4
@@ -488,6 +488,14 @@ def test_what_to_do_gets_private_notes_first(ai):
     assert "Needed there" in ai.asked[0]["messages"][-1]["content"] and "tools" not in ai.asked[0]
     assert "Needed there: the car" in ai.asked[1]["messages"][0]["content"]
     assert ai.asked[1]["messages"][-1] == asked[0]
+
+
+def test_notes_that_go_round_in_circles_are_cut_off(ai):
+    ai.replies[:] = [[{"message": {"thinking": "x" * (NOTES_MOST + 1)}},
+                      {"message": {"content": "too late"}, "done": True}], says("Walk.")]
+    parts = list(ai.answer([{"role": "user", "content": "The gym is near. Should I walk or drive?"}], online=True))
+    assert "".join(p.get("text", "") for p in parts) == "Walk."
+    assert "Your own notes" not in ai.asked[1]["messages"][0]["content"]
 
 
 def test_a_riddle_is_thought_through_and_a_plain_question_is_not(ai):
