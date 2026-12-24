@@ -10,6 +10,7 @@ from inferni_token_saver.lifecycle import (
     TERSE_RULES,
     auto_handoff,
     log_usage,
+    map_warning,
     size_warnings,
     start_notes,
     transcript_digest,
@@ -190,3 +191,14 @@ def test_start_notes_skips_rules_already_in_claude_md(tmp_path):
     assert start_notes({"cwd": ""}, True, home=tmp_path) == [READ_RULES]
     own.write_text("Result first. Questions: use `ask_ai`.\n", encoding="utf-8")
     assert start_notes({"cwd": ""}, True, home=tmp_path) == []
+
+
+def test_a_map_that_gets_too_long_is_reported(tmp_path):
+    own = tmp_path / "map.md"
+    assert map_warning(None) == map_warning(own) == []
+    own.write_text("x" * 10_800, encoding="utf-8")
+    assert map_warning(own) == []
+    own.write_text("x" * 10_801, encoding="utf-8")
+    assert "cut off now" not in map_warning(own)[0]
+    own.write_text("x" * 12_001, encoding="utf-8")
+    assert "cut off now" in start_notes({"cwd": ""}, True, home=tmp_path, ai_map=own)[-1]

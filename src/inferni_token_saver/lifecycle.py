@@ -30,6 +30,7 @@ BIG_LINES = 120
 BIG_BYTES = 10_000
 USAGE_LOG = "usage_log.jsonl"
 USAGE_KEEP = 500
+MAP_CHARS = 12_000         # most of the owner's map (ai_map) that goes along with every chat question
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 
 
@@ -66,12 +67,25 @@ def home_rules(home: Path | None = None) -> str:
         return ""
 
 
-def start_notes(hook_input: dict, terse: bool, home: Path | None = None) -> list[str]:
+def map_warning(ai_map: Path | None) -> list[str]:
+    """Inferni AI's chat reads only the start of a long map: say so before anything falls off the end."""
+    try:
+        size = len(ai_map.read_text(encoding="utf-8", errors="replace")) if ai_map else 0
+    except OSError:
+        return []
+    if size <= MAP_CHARS * 0.9:
+        return []
+    return [f"{ai_map} is {size:,} characters and Inferni AI's chat reads only the first {MAP_CHARS:,}"
+            f"{': the end is being cut off now' if size > MAP_CHARS else ''}. Tell the user in one line, and offer to "
+            "move dated details to another notes file."]
+
+
+def start_notes(hook_input: dict, terse: bool, home: Path | None = None, ai_map: Path | None = None) -> list[str]:
     own = home_rules(home)  # rules already in the user's CLAUDE.md are not sent a second time
     notes = [TERSE_RULES] if terse and "result first" not in own else []
     if "ask_ai" not in own:
         notes.append(READ_RULES)
-    return notes + size_warnings(str(hook_input.get("cwd") or ""), home)
+    return notes + size_warnings(str(hook_input.get("cwd") or ""), home) + map_warning(ai_map)
 
 
 def _text(content: object) -> str:

@@ -336,6 +336,7 @@ longer than `screenshot_seconds` (default 30), next to the one above:
   (replies cost more per token than reading). It is also warned when a `CLAUDE.md` or `MEMORY.md` has grown past
   120 lines or 10 KB, since those are re-read with every reply, and offers to trim it. Turn off with `terse = false`.
   Rules already in your `~/.claude/CLAUDE.md` ("result first", `ask_ai`) are not sent a second time.
+  You also get a warning when your `ai_map` file is nearly too long for Inferni AI.
 - **Automatic handoffs** (`--compact-hook` on PreCompact, `--end-hook` on SessionEnd): before a chat is
   summarized and when it ends, a handoff note is saved from the transcript (the latest requests, files changed,
   the last answer), one per chat, updated in place. `load_handoff` finds it in the next chat.

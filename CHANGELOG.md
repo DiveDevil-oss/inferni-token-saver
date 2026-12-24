@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.3 (2026-12-24)
+
+- A warning at the start of a chat when your `ai_map` file is nearly too long (over 10,800 of 12,000 characters). Before,
+  the end was cut off without a word. When it is cut, Inferni AI is now told that the rest is missing.
+
 ## 0.23.2 (2026-12-24)
 
 - Chats start smaller: the server's instructions are about half as long, and the start hook leaves out rules your own

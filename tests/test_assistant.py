@@ -505,5 +505,8 @@ def test_the_owners_map_goes_along_with_every_chat_question(ai, cfg, tmp_path):
     cfg.ai_map.write_text("BOX = the-server\n", encoding="utf-8")
     ask(ai, says("x"), online=True)
     assert "BOX = the-server" in ai.asked[1]["messages"][0]["content"] and ai.most_chars <= room
+    cfg.ai_map.write_text("y" * 20_000, encoding="utf-8")
+    assert len(ai.map()) == 12_000 and ai.map().endswith("the rest is missing here)")
+    cfg.ai_map.write_text("BOX = the-server\n", encoding="utf-8")
     ask(ai, says("x"))
     assert "BOX" not in ai.asked[2]["messages"][0]["content"], "only the chat gets it"

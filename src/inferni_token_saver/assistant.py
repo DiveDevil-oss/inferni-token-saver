@@ -25,6 +25,7 @@ from .calls import follow, names_in
 from .config import Config
 from .files import REDACTED, Files, is_secret_file, redact
 from .knowledge import Source, all_sources
+from .lifecycle import MAP_CHARS
 from .model import KEEP_ALIVE, TIMEOUT_S, LocalModel, ModelError
 from .oneatatime import Turn
 from .online import PART_CHARS, addresses, plain, read_status, search_web
@@ -119,7 +120,7 @@ STATUS_RULES = """
 - For what is running, stopped, online or offline right now, use live_status, again for each \
 question. Notes and handoffs are not live. Never name anything as up or down that live_status did not show."""
 
-MAP_CHARS = 12_000         # most of the owner's map that goes along with every question
+MAP_CUT = "\n...(the map is longer than this: the rest is missing here)"
 MAP_RULES = """
 
 The owner's map of the devices, services and projects follows. Use it for what something is, where it runs and what \
@@ -259,7 +260,8 @@ class Assistant:
         if not self.cfg.ai_map:
             return ""
         try:
-            return private(self.cfg.ai_map.read_text(encoding="utf-8", errors="replace"))[:MAP_CHARS]
+            text = private(self.cfg.ai_map.read_text(encoding="utf-8", errors="replace"))
+            return text if len(text) <= MAP_CHARS else text[:MAP_CHARS - len(MAP_CUT)] + MAP_CUT
         except OSError:
             return ""
 

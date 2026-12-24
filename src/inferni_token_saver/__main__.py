@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
             data = {}
         try:
             from .lifecycle import start_notes
-            notes += start_notes(data, cfg.terse)
+            notes += start_notes(data, cfg.terse, ai_map=cfg.ai_map)
         except Exception as e:  # noqa: BLE001
             log(f"session hook: {e}")
         try:
