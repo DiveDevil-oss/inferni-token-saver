@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.2 (2026-12-24)
+
+- Chats start smaller: the server's instructions are about half as long, and the start hook leaves out rules your own
+  `~/.claude/CLAUDE.md` already has ("result first" for short answers, `ask_ai` for the reading rules).
+
 ## 0.23.1 (2026-12-24)
 
 - `check_log` says where in your own code an error happened and which error started it (`own_code`, `started_with`).

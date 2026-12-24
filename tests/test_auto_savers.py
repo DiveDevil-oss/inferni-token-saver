@@ -6,6 +6,7 @@ import os
 from inferni_token_saver.__main__ import main
 from inferni_token_saver.guard import read_guard
 from inferni_token_saver.lifecycle import (
+    READ_RULES,
     TERSE_RULES,
     auto_handoff,
     log_usage,
@@ -179,3 +180,13 @@ def test_start_notes_terse_and_big_claude_md(tmp_path):
     assert start_notes({"cwd": ""}, False, home=tmp_path) == notes[1:]
     (tmp_path / ".claude" / "CLAUDE.md").write_text("short\n", encoding="utf-8")
     assert size_warnings("", home=tmp_path) == []
+
+
+def test_start_notes_skips_rules_already_in_claude_md(tmp_path):
+    assert start_notes({"cwd": ""}, True, home=tmp_path) == [TERSE_RULES, READ_RULES]
+    (tmp_path / ".claude").mkdir()
+    own = tmp_path / ".claude" / "CLAUDE.md"
+    own.write_text("Short answers, Result first.\n", encoding="utf-8")
+    assert start_notes({"cwd": ""}, True, home=tmp_path) == [READ_RULES]
+    own.write_text("Result first. Questions: use `ask_ai`.\n", encoding="utf-8")
+    assert start_notes({"cwd": ""}, True, home=tmp_path) == []

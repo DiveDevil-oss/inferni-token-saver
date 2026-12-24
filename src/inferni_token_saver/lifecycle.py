@@ -59,8 +59,18 @@ def size_warnings(cwd: str | None, home: Path | None = None) -> list[str]:
     return notes
 
 
+def home_rules(home: Path | None = None) -> str:
+    try:
+        return ((home or Path.home()) / ".claude" / "CLAUDE.md").read_text(encoding="utf-8", errors="replace").lower()
+    except OSError:
+        return ""
+
+
 def start_notes(hook_input: dict, terse: bool, home: Path | None = None) -> list[str]:
-    notes = [TERSE_RULES, READ_RULES] if terse else [READ_RULES]
+    own = home_rules(home)  # rules already in the user's CLAUDE.md are not sent a second time
+    notes = [TERSE_RULES] if terse and "result first" not in own else []
+    if "ask_ai" not in own:
+        notes.append(READ_RULES)
     return notes + size_warnings(str(hook_input.get("cwd") or ""), home)
 
 

@@ -33,33 +33,21 @@ from .web import WebError, fetch, page_text
 LOOK_SECONDS = 180.0    # one picture or scanned page; a slow PC needs a while, but not the 10 minutes text gets
 
 INSTRUCTIONS = """\
-Inferni Token Saver keeps big files and pages out of the chat.
-- Start with ask_ai for any question about the projects (where is X, how does Y work, what was decided, what is live):
-  the local model does the searching and reading, you get the answer and its places. Check with read_lines only the
-  lines you will change or that must be exact. Several questions: ask them in one go, before reading anything.
-- Unseen file: file_info first. Find things with search_files, then read_lines. Big file or page: summarize_file /
-  summarize_url with a question; read it whole only if every line is needed.
-- check_log: why an app failed. summarize_project: what a project is. summarize_changes: what changed (git).
-- find_code: search a project by meaning when you don't know the words. ask_output: question about a parked
-  (cut) command output. review_diff: local pre-check of uncommitted changes. draft: local first draft of a commit
-  message, docstring or test stub; always check it.
-- PDFs, Word/Excel/PowerPoint files and saved pages: summarize_file (summarize_url for one on the web) reads them
-  locally, scanned pages too. Pictures and screenshots: describe_image, unless you need the exact pixels.
-- repo_map: ranked map of a code project's most-used functions, to see its structure without reading files.
-- delegate: a mechanical job on files or a page (extract, list, classify, convert, translate) done by the local
-  model. write_code: the local coding model writes a function, test or boilerplate; review it before using it.
-- Suggest a fresh chat (load_handoff) only when told the context is 85%+ full, when told the chat has
-  processed a lot of tokens (after the current piece of work), or when asked.
-- project_memory: list of all projects and their state (PROJECTS.md). Read it when starting work; after finishing
-  a piece of work on a project, call update_project (status, current state, next steps).
-- Results include "savings" (estimated tokens kept out of the chat); mention large ones briefly.
+Inferni Token Saver keeps big files and pages out of the chat: a local model does the searching and reading.
+- Start with ask_ai for any question about the projects; ask several questions in one go. Check with read_lines only
+  the lines you will change or that must be exact.
+- Unseen file: file_info, or summarize_file with a question (also PDFs, Office files, scans). Web page: summarize_url.
+  Pictures: describe_image, unless you need the exact pixels.
+- delegate: a mechanical job on files or a page (extract, list, classify, convert, translate). write_code and draft:
+  first drafts of code, commit messages, docstrings and tests; always check them.
+- project_memory: all projects and their state. After finishing a piece of work on a project, call update_project.
+- Suggest a fresh chat only when told the context is 85%+ full or the chat has processed a lot of tokens (after the
+  current piece of work), or when asked. Earlier work: list_handoffs, load_handoff.
 """
 
 AUTO_HANDOFF = """\
-- Automatic handoffs: save a handoff yourself, without asking, when a piece of work is finished or a result
-  includes "handoff_due".
-  Reuse the title for the same work. Saving one is not a reason to suggest a new chat. For earlier work in a new
-  chat, use list_handoffs and offer to load the match.
+- Automatic handoffs: save one yourself, without asking, when a piece of work is finished or a result
+  includes "handoff_due" (same title for the same work). Saving one is not a reason to suggest a new chat.
 """
 
 LARGE_READ_LINES = 300      # read_lines asks for this many lines or more: suggest a cheaper tool
