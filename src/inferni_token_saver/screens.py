@@ -5,6 +5,8 @@
   coordinates. A zoom is never made smaller.
 
 A call that sets ``scale`` itself always gets its picture exactly as it came.
+
+The browser also repeats its list of tabs after every action. A list that has not changed becomes one short line.
 """
 from __future__ import annotations
 
@@ -19,6 +21,8 @@ from .extract import image_size, image_tokens
 from .squash import _image_data
 
 NOTE_TOKENS = 45
+TABS = "Tab Context:"
+SAME_TABS = "Tab Context: unchanged."
 
 
 def _pictures_asked(tool: str, args: dict) -> list[dict]:
@@ -64,9 +68,43 @@ def state_file(data_dir: Path, hook_input: dict) -> Path:
     return data_dir / "squash" / f"screen-{re.sub(r'[^A-Za-z0-9_-]', '_', who)[:120]}.json"
 
 
+def _tabs_file(data_dir: Path, hook_input: dict) -> Path:
+    file = state_file(data_dir, hook_input)
+    return file.with_name("tabs-" + file.name)
+
+
+def trim_tabs(hook_input: dict, data_dir: Path) -> tuple[list | None, int]:
+    """The result with repeated tab lists shortened (None = nothing to shorten), and the tokens that saves."""
+    tool = str(hook_input.get("tool_name") or "")
+    response = hook_input.get("tool_response")
+    if tool.rsplit("__", 1)[-1] not in ("computer", "browser_batch") or not isinstance(response, list):
+        return None, 0
+    file = _tabs_file(data_dir, hook_input)
+    try:
+        last = json.loads(file.read_text(encoding="utf-8"))["last"]
+    except (OSError, ValueError, KeyError, TypeError):
+        last = None
+    new, saved = [], 0
+    for block in response:
+        text = block.get("text") if isinstance(block, dict) else None
+        if isinstance(text, str) and TABS in text:
+            at = text.rindex(TABS)
+            tabs = text[at:].rstrip()
+            if tabs == last and len(tabs) > len(SAME_TABS):
+                block = dict(block, text=text[:at] + SAME_TABS)
+                saved += (len(tabs) - len(SAME_TABS)) // 4
+            last = tabs
+        new.append(block)
+    if last is not None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps({"last": last}), encoding="utf-8")
+    return (new, saved) if saved else (None, 0)
+
+
 def forget(data_dir: Path, hook_input: dict) -> None:
     """The chat is about to be summarized: its last picture is gone, so the next one must be shown."""
     state_file(data_dir, hook_input).unlink(missing_ok=True)
+    _tabs_file(data_dir, hook_input).unlink(missing_ok=True)
 
 
 def shrink_screens(hook_input: dict, data_dir: Path, width: int) -> tuple[dict | None, int, int]:

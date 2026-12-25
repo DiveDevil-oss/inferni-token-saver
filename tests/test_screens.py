@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from inferni_token_saver.extract import image_size
-from inferni_token_saver.screens import forget, shrink_screens
+from inferni_token_saver.screens import forget, shrink_screens, trim_tabs
 
 Image = pytest.importorskip("PIL.Image")
 CHROME = "mcp__claude-in-chrome__"
@@ -84,3 +84,17 @@ def test_hook_reads_and_keeps_utf8(tmp_path):
                           input=json.dumps(data, ensure_ascii=False).encode(), capture_output=True)
     out = json.loads(done.stdout)["hookSpecificOutput"]["updatedToolOutput"]
     assert out[0]["text"] == "• tab → page"
+
+
+def test_an_unchanged_tab_list_is_one_line(tmp_path):
+    tabs = 'Tab Context:\n- Available tabs:\n  tabId 1: "Page" ("http://localhost/")'
+    first = {"type": "text", "text": "clicked\n\n" + tabs}
+    typed = {"type": "text", "text": "typed\n\n" + tabs}
+    new, saved = trim_tabs(batch([], first, typed), tmp_path)
+    assert new == [first, {"type": "text", "text": "typed\n\nTab Context: unchanged."}] and saved > 0
+    assert trim_tabs(batch([], typed), tmp_path)[0][0]["text"].endswith("unchanged.")
+    moved = {"type": "text", "text": "clicked\n\n" + tabs.replace("Page", "Other")}
+    assert trim_tabs(batch([], moved), tmp_path) == (None, 0)
+    forget(tmp_path, batch([]))
+    assert trim_tabs(batch([], moved), tmp_path) == (None, 0)
+    assert trim_tabs({"tool_name": "Bash", "tool_response": [typed]}, tmp_path) == (None, 0)

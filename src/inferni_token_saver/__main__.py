@@ -237,7 +237,11 @@ def main(argv: list[str] | None = None) -> int:
                         print(json.dumps(shot))
                         Savings(cfg.data_dir / "savings.json").record("screenshot_describe", saved, 0)
                         return 0
-                from .screens import shrink_screens
+                from .screens import shrink_screens, trim_tabs
+                trimmed, tab_tokens = trim_tabs(data, cfg.data_dir)
+                if trimmed:
+                    data["tool_response"] = trimmed
+                    Savings(cfg.data_dir / "savings.json").record("tab_lists", tab_tokens, 0)
                 shot, before, after = shrink_screens(data, cfg.data_dir, cfg.screenshot_width)
                 if shot:
                     print(json.dumps(shot))
@@ -251,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
                 if out:
                     print(json.dumps(out))
                     Savings(cfg.data_dir / "savings.json").record("output_squash", before // 4, after // 4)
+                elif trimmed:
+                    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                             "updatedToolOutput": trimmed}}))
         except Exception as e:  # noqa: BLE001
             log(f"post-tool hook: {e}")
         return 0

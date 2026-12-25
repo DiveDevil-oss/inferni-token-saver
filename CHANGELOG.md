@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.1 (2026-12-25)
+
+- The browser repeats its list of tabs after every action. When the list has not changed, Claude now gets
+  `Tab Context: unchanged.` instead.
+
 ## 0.24.0 (2026-12-25)
 
 - New: `--cost` shows what your Claude Code chats really cost, the last 7 days next to the 7 before: per chat and per

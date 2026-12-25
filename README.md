@@ -391,6 +391,8 @@ tokens processed across all replies, the average and peak context, which tools f
 screenshots, page text...) and how many calls the read guard turned down. The savings summary only counts this
 tool's own calls; this shows the whole chat, which is what your plan limits count.
 
+The browser's list of tabs, repeated after every action, is cut to one line while it stays the same.
+
 `inferni-token-saver --cost` shows what all your chats **really cost**, the last 7 days next to the 7 before: per chat
 and per reply, by model, and how much went on the chat start, the browser and other tools. Use it to see whether a
 change helped. It weights tokens by API prices in US dollars; a subscription does not pay that, and its limits may
