@@ -163,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="list your GitHub repos that have no folder in the workspace (needs gh), then exit")
     ap.add_argument("--usage", nargs="?", const="latest", metavar="TRANSCRIPT",
                     help="show where a Claude Code chat's tokens went (default: the latest chat), then exit")
+    ap.add_argument("--cost", action="store_true",
+                    help="show what your Claude Code chats really cost: last 7 days and the 7 before, then exit")
     ap.add_argument("--version", action="version", version=f"inferni-token-saver {__version__}")
     args = ap.parse_args(argv)
 
@@ -419,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
             print("No Claude Code chat transcript found.")
             return 1
         print(format_usage(session_usage(path, cfg.data_dir / "guard")))
+        return 0
+
+    if args.cost:
+        from .cost import cost_report, format_cost
+        report = cost_report()
+        print(format_cost(report) if report else "No Claude Code chats found.")
         return 0
 
     if args.savings:

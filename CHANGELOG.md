@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0 (2026-12-25)
+
+- New: `--cost` shows what your Claude Code chats really cost, the last 7 days next to the 7 before: per chat and per
+  reply, by model, and how much went on the chat start, the browser and other tools. Every token is weighted by
+  Anthropic's API price, because a written token costs far more than one re-read from the cache.
+
 ## 0.23.3 (2026-12-24)
 
 - A warning at the start of a chat when your `ai_map` file is nearly too long (over 10,800 of 12,000 characters). Before,

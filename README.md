@@ -391,6 +391,11 @@ tokens processed across all replies, the average and peak context, which tools f
 screenshots, page text...) and how many calls the read guard turned down. The savings summary only counts this
 tool's own calls; this shows the whole chat, which is what your plan limits count.
 
+`inferni-token-saver --cost` shows what all your chats **really cost**, the last 7 days next to the 7 before: per chat
+and per reply, by model, and how much went on the chat start, the browser and other tools. Use it to see whether a
+change helped. It weights tokens by API prices in US dollars; a subscription does not pay that, and its limits may
+count a little differently. The prices are in `cost.py`, with their date.
+
 The biggest lever is usually the context, not any single file: every reply re-reads everything before it, so a
 chat that averages 200k tokens of context costs about three times one that averages 70k. Start a fresh chat
 (with a handoff) for each new piece of work.
